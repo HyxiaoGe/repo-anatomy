@@ -28,3 +28,9 @@ pnpm test
 pnpm anatomy check
 pnpm anatomy analyze /path/to/local/repo
 ```
+
+## 许可证
+
+- 代码采用 [MIT](./LICENSE) 许可证。
+- `content/` 下的报告采用 [CC BY 4.0](./content/LICENSE) 许可证：可以转载、改编和商用，但要注明出处、附上原文链接，并说明是否做过修改。
+- 报告中提到和链接的第三方源码，版权归原项目所有。

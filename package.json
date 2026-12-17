@@ -3,7 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "description": "热门开源项目源码导读 — Automated open-source repository anatomy engine and guide",
+  "license": "MIT",
   "type": "module",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": ">=22.19.0"
   },
