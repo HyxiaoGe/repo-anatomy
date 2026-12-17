@@ -11,6 +11,9 @@ dist/
 .env.local
 .env.*.local
 
+# Private working notes: design history, billing and personal setup
+docs/internal/
+
 # Runtime & state
 *.db
 *.db-wal
