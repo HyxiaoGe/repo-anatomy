@@ -22,7 +22,7 @@
 ### 核心数据流与架构图
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph Input["数据采集层 (Reader)"]
         S["Stdin / fastwalk / Reload Cmd"] --> F["Reader.feed 分块读取"]
         F -->|"atomic CAS + 退避轮询"| EP["startEventPoller"]
