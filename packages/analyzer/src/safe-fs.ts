@@ -1,0 +1,223 @@
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
+
+export const MAX_READ_FILE_BYTES = 100 * 1024; // 100 KB
+export const MAX_READ_LINES = 250;
+
+export const IGNORED_DIRS = new Set([
+  ".git",
+  "node_modules",
+  "vendor",
+  "dist",
+  "build",
+  "out",
+  "target",
+  ".next",
+  ".nuxt",
+  ".astro",
+  "coverage",
+  "__pycache__",
+  ".venv",
+  "venv",
+  ".pi",
+]);
+
+const ALLOWED_ENV_EXAMPLES = new Set([
+  ".env.example",
+  ".env.sample",
+  ".env.template",
+]);
+
+const SENSITIVE_EXACT_NAMES = new Set([
+  ".env",
+  ".npmrc",
+  ".netrc",
+  ".pypirc",
+  "auth.json",
+  "credentials.json",
+  ".htpasswd",
+  "secrets.yaml",
+  "secrets.yml",
+  "secrets.json",
+]);
+
+const SENSITIVE_EXTENSIONS = new Set([".pem", ".key", ".p12", ".pfx"]);
+
+const BLOCKED_FILENAMES = new Set([
+  "package-lock.json",
+  "pnpm-lock.yaml",
+  "yarn.lock",
+  "bun.lockb",
+  "bun.lock",
+  "Cargo.lock",
+  "poetry.lock",
+  "composer.lock",
+  "Gemfile.lock",
+  "go.sum",
+]);
+
+const BINARY_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".ico",
+  ".pdf",
+  ".zip",
+  ".tar",
+  ".gz",
+  ".7z",
+  ".wasm",
+  ".exe",
+  ".dll",
+  ".so",
+  ".dylib",
+  ".ttf",
+  ".woff",
+  ".woff2",
+  ".mp4",
+  ".mp3",
+  ".sqlite",
+  ".db",
+]);
+
+// Strictly negative globs only (any positive glob in rg switches it to whitelist mode!)
+export const RG_EXCLUDE_GLOBS: readonly string[] = [
+  "!.git/**",
+  "!.pi/**",
+  "!node_modules/**",
+  "!vendor/**",
+  "!dist/**",
+  "!build/**",
+  "!.env",
+  "!.env.*",
+  "!*.pem",
+  "!*.key",
+  "!*.p12",
+  "!*.pfx",
+  "!id_rsa*",
+  "!id_ed25519*",
+  "!.npmrc",
+  "!.netrc",
+  "!.pypirc",
+  "!auth.json",
+  "!credentials.json",
+  "!secrets.json",
+  "!secrets.yml",
+  "!secrets.yaml",
+];
+
+export class SafeFsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "SafeFsError";
+  }
+}
+
+export function isSensitiveFile(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  if (ALLOWED_ENV_EXAMPLES.has(lower)) {
+    return false;
+  }
+  if (SENSITIVE_EXACT_NAMES.has(lower)) {
+    return true;
+  }
+  if (lower.startsWith(".env.")) {
+    return true;
+  }
+  if (lower.startsWith("id_rsa") || lower.startsWith("id_ed25519")) {
+    return true;
+  }
+  const ext = extname(lower);
+  if (SENSITIVE_EXTENSIONS.has(ext)) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Safely resolves a repository-relative path inside `repoRoot`.
+ * Rejects absolute paths, path traversal, IGNORED_DIRS segments, and any symlink component.
+ */
+export function safeResolveInRepo(repoRoot: string, relPath: string): string {
+  if (!relPath || relPath.includes("\0")) {
+    throw new SafeFsError("Invalid path");
+  }
+  if (isAbsolute(relPath)) {
+    throw new SafeFsError(`Absolute paths are forbidden: ${relPath}`);
+  }
+
+  const canonicalRoot = realpathSync(repoRoot);
+  const candidate = resolve(canonicalRoot, relPath);
+
+  // Check lexical containment first
+  const relFromRoot = relative(canonicalRoot, candidate);
+  if (relFromRoot.startsWith("..") || isAbsolute(relFromRoot)) {
+    throw new SafeFsError(`Path escapes repository root: ${relPath}`);
+  }
+
+  // Walk every path segment to reject IGNORED_DIRS and symlinks explicitly
+  const segments = relFromRoot ? relFromRoot.split(sep) : [];
+  let current = canonicalRoot;
+  for (const seg of segments) {
+    if (IGNORED_DIRS.has(seg)) {
+      throw new SafeFsError(`Access to ignored directory "${seg}" is forbidden: ${relPath}`);
+    }
+    current = resolve(current, seg);
+    const st = lstatSync(current);
+    if (st.isSymbolicLink()) {
+      throw new SafeFsError(`Symlinks are forbidden: ${relPath}`);
+    }
+  }
+
+  // Final realpath check
+  const canonicalTarget = realpathSync(candidate);
+  if (
+    canonicalTarget !== canonicalRoot &&
+    !canonicalTarget.startsWith(canonicalRoot + sep)
+  ) {
+    throw new SafeFsError(`Resolved path escapes repository root: ${relPath}`);
+  }
+
+  return canonicalTarget;
+}
+
+export function assertReadableSourceFile(absPath: string, relPath: string): void {
+  const name = basename(absPath);
+  if (isSensitiveFile(name)) {
+    throw new SafeFsError(`Sensitive file is blocked from reading: ${relPath}`);
+  }
+  if (BLOCKED_FILENAMES.has(name)) {
+    throw new SafeFsError(`Lockfile is blocked from reading: ${relPath}`);
+  }
+  if (name.endsWith(".min.js") || name.endsWith(".min.css")) {
+    throw new SafeFsError(`Minified file is blocked from reading: ${relPath}`);
+  }
+  const ext = extname(name).toLowerCase();
+  if (BINARY_EXTENSIONS.has(ext)) {
+    throw new SafeFsError(`Binary file is blocked from reading: ${relPath}`);
+  }
+
+  const st = lstatSync(absPath);
+  if (st.isSymbolicLink()) {
+    throw new SafeFsError(`Symlinks are forbidden: ${relPath}`);
+  }
+  if (!st.isFile()) {
+    throw new SafeFsError(`Target is not a regular file: ${relPath}`);
+  }
+  if (st.size > MAX_READ_FILE_BYTES) {
+    throw new SafeFsError(
+      `File exceeds ${MAX_READ_FILE_BYTES} bytes limit (${st.size} bytes): ${relPath}`,
+    );
+  }
+
+  // Quick NUL-byte check for binary files without known extensions
+  const buf = readFileSync(absPath);
+  const sampleLen = Math.min(buf.length, 4096);
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) {
+      throw new SafeFsError(`Binary content detected: ${relPath}`);
+    }
+  }
+}

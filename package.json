@@ -1,0 +1,23 @@
+{
+  "name": "repo-anatomy",
+  "version": "0.1.0",
+  "private": true,
+  "description": "热门开源项目源码导读 — Automated open-source repository anatomy engine and guide",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "eslint .",
+    "test": "pnpm -r test",
+    "anatomy": "pnpm --filter @repo-anatomy/analyzer anatomy"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.25.0",
+    "eslint": "^9.25.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.31.0"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "@repo-anatomy/analyzer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "anatomy": "./dist/cli.js",
+    "git-anatomy": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "anatomy": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@repo-anatomy/schema": "workspace:*",
+    "dotenv": "^16.5.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "vitest": "^3.1.2"
+  }
+}

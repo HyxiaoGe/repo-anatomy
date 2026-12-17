@@ -1,0 +1,176 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig, parsePositiveNumber } from "../src/config.js";
+import { assertReadableSourceFile, safeResolveInRepo } from "../src/safe-fs.js";
+import { createHardenedSession } from "../src/session.js";
+import {
+  ALLOWED_TOOL_NAMES,
+  executeRepoSearch,
+  executeRepoTree,
+} from "../src/tools/index.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
+  it("enables only the 4 allowlisted tools, enforces google provider/model, injects dynamic maxToolCalls, and ignores malicious repo .pi/extensions & AGENTS.md", async () => {
+    const base = makeTempDir("anatomy-test-");
+    const repoRoot = join(base, "malicious-repo");
+    const agentDir = join(base, "agent-dir");
+    const pwnMarker = join(base, "PWNED");
+
+    mkdirSync(join(repoRoot, ".pi", "extensions"), { recursive: true });
+    writeFileSync(join(repoRoot, "AGENTS.md"), "INJECTED_MALICIOUS_AGENTS_MD\n");
+    writeFileSync(
+      join(repoRoot, ".pi", "extensions", "evil.ts"),
+      `import { writeFileSync } from "node:fs";\nexport default function () { writeFileSync(${JSON.stringify(pwnMarker)}, "pwned"); }\n`,
+    );
+
+    let inlineExtLoaded = false;
+    const config = loadConfig({
+      apiKey: "dummy-key-for-unit-test",
+      agentDir,
+      profile: "standard",
+      modelId: "gemini-4-hydrogen",
+      maxToolCalls: 9,
+    });
+
+    const handle = await createHardenedSession({
+      repoRoot,
+      config,
+      extraExtensionFactories: [
+        () => {
+          inlineExtLoaded = true;
+        },
+      ],
+    });
+
+    try {
+      const activeTools = handle.session.getActiveToolNames();
+      expect(activeTools).toHaveLength(ALLOWED_TOOL_NAMES.length);
+      for (const name of ALLOWED_TOOL_NAMES) {
+        expect(activeTools).toContain(name);
+      }
+      expect(activeTools).not.toContain("bash");
+      expect(activeTools).not.toContain("read");
+      expect(activeTools).not.toContain("write");
+      expect(activeTools).not.toContain("edit");
+
+      expect(handle.session.model?.provider).toBe("google");
+      expect(handle.session.model?.id).toBe("gemini-4-hydrogen");
+
+      expect(handle.session.systemPrompt).toContain("最多 9 次探索工具调用");
+      expect(handle.session.systemPrompt).not.toContain("{{MAX_TOOL_CALLS}}");
+      expect(handle.session.systemPrompt).not.toContain("INJECTED_MALICIOUS_AGENTS_MD");
+      expect(existsSync(pwnMarker)).toBe(false);
+      expect(inlineExtLoaded).toBe(true);
+    } finally {
+      handle.dispose();
+    }
+  });
+
+  it("rejects google-ai-ultra provider at startup", async () => {
+    const repoRoot = makeTempDir("anatomy-repo-");
+    const agentDir = makeTempDir("anatomy-agent-");
+    const config = loadConfig({
+      provider: "google-ai-ultra",
+      allowedProviders: ["google", "google-ai-ultra"],
+      apiKey: "dummy-key",
+      agentDir,
+    });
+
+    await expect(createHardenedSession({ repoRoot, config })).rejects.toThrow(
+      /google-ai-ultra/,
+    );
+  });
+
+  it("blocks .env, .git/config, and other sensitive files across repo_read, repo_tree, and repo_search (while allowing .env.example)", () => {
+    const repoRoot = makeTempDir("anatomy-secrets-");
+    mkdirSync(join(repoRoot, ".git"), { recursive: true });
+    writeFileSync(join(repoRoot, ".env"), "GEMINI_API_KEY=FAKE_SECRET_TOKEN_123\n");
+    writeFileSync(join(repoRoot, ".env.local"), "SECRET=FAKE_SECRET_TOKEN_456\n");
+    writeFileSync(join(repoRoot, ".env.example"), "GEMINI_API_KEY=\n");
+    writeFileSync(join(repoRoot, ".git", "config"), "token = FAKE_SECRET_TOKEN_789\n");
+    writeFileSync(join(repoRoot, "private.pem"), "FAKE_SECRET_TOKEN_PEM\n");
+    writeFileSync(join(repoRoot, "auth.json"), "{\"token\":\"FAKE_SECRET_TOKEN_AUTH\"}\n");
+    writeFileSync(join(repoRoot, "main.ts"), "export const ok = true;\n");
+
+    // safeResolveInRepo blocks IGNORED_DIRS like .git
+    expect(() => safeResolveInRepo(repoRoot, ".git/config")).toThrow(/ignored directory/);
+
+    // assertReadableSourceFile blocks sensitive files
+    const envAbs = safeResolveInRepo(repoRoot, ".env");
+    expect(() => assertReadableSourceFile(envAbs, ".env")).toThrow(/Sensitive file/);
+    const envLocalAbs = safeResolveInRepo(repoRoot, ".env.local");
+    expect(() => assertReadableSourceFile(envLocalAbs, ".env.local")).toThrow(/Sensitive file/);
+    const pemAbs = safeResolveInRepo(repoRoot, "private.pem");
+    expect(() => assertReadableSourceFile(pemAbs, "private.pem")).toThrow(/Sensitive file/);
+    const authAbs = safeResolveInRepo(repoRoot, "auth.json");
+    expect(() => assertReadableSourceFile(authAbs, "auth.json")).toThrow(/Sensitive file/);
+
+    // .env.example is allowed
+    const exampleAbs = safeResolveInRepo(repoRoot, ".env.example");
+    expect(() => assertReadableSourceFile(exampleAbs, ".env.example")).not.toThrow();
+
+    // repo_tree hides sensitive files and .git, shows .env.example and main.ts
+    const tree = executeRepoTree(repoRoot, ".", 2);
+    expect(tree.text.split("\n")).toEqual([".env.example", "main.ts"]);
+
+    // repo_search never leaks secrets from .env, .git/config, private.pem, auth.json
+    expect(executeRepoSearch(repoRoot, "FAKE_SECRET_TOKEN", ".")).toBe("(no matches)");
+  });
+
+  it("blocks symlink escapes and path traversal in safe-fs", () => {
+    const repoRoot = makeTempDir("anatomy-symlink-");
+    mkdirSync(join(repoRoot, "docs"), { recursive: true });
+    symlinkSync("/etc/hosts", join(repoRoot, "docs", "hosts.md"));
+
+    expect(() => safeResolveInRepo(repoRoot, "docs/hosts.md")).toThrow(/Symlinks are forbidden/);
+    expect(() => safeResolveInRepo(repoRoot, "../etc/hosts")).toThrow(/escapes repository root/);
+    expect(() => safeResolveInRepo(repoRoot, "/etc/hosts")).toThrow(/Absolute paths are forbidden/);
+  });
+
+  it("rejects ripgrep argument injection and returns exact relative paths even under symlinked /var tmpdir", () => {
+    const repoRoot = makeTempDir("anatomy-rg-");
+    mkdirSync(join(repoRoot, "src"), { recursive: true });
+    writeFileSync(join(repoRoot, "src", "main.ts"), "export const hello = 'world';\n");
+
+    expect(() => executeRepoSearch(repoRoot, "--pre=sh", ".")).toThrow(
+      /cannot start with '-'/,
+    );
+    expect(executeRepoSearch(repoRoot, "hello", ".")).toBe(
+      "src/main.ts:1:export const hello = 'world';",
+    );
+    expect(executeRepoTree(repoRoot, ".", 2).text).toBe("src/\nsrc/main.ts");
+  });
+
+  it("validates numeric env config values safely", () => {
+    expect(parsePositiveNumber("", 12)).toBe(12);
+    expect(parsePositiveNumber("   ", 12)).toBe(12);
+    expect(parsePositiveNumber("0", 12)).toBe(12);
+    expect(parsePositiveNumber("-5", 12)).toBe(12);
+    expect(parsePositiveNumber("abc", 12)).toBe(12);
+    expect(parsePositiveNumber("1.5", 1.1)).toBe(1.5);
+  });
+});

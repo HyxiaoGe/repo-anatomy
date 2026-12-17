@@ -1,0 +1,244 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  createAgentSession,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  type AgentSession,
+  type InlineExtension,
+} from "@earendil-works/pi-coding-agent";
+import type { AnalyzerConfig } from "./config.js";
+import {
+  ALLOWED_TOOL_NAMES,
+  createAnatomyTools,
+  type ToolSuiteState,
+} from "./tools/index.js";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const DEFAULT_SYSTEM_PROMPT_PATH = resolve(__dirname, "../prompts/system.md");
+
+export interface HardenedSessionOptions {
+  repoRoot: string;
+  config: AnalyzerConfig;
+  systemPrompt?: string;
+  extraExtensionFactories?: InlineExtension[];
+}
+
+export interface HardenedSessionHandle {
+  session: AgentSession;
+  state: ToolSuiteState;
+  emptyCwd: string;
+  canonicalRepoRoot: string;
+  dispose: () => void;
+}
+
+/**
+ * Single authorized entry point for creating a Pi AgentSession in repo-anatomy.
+ * Enforces every isolation requirement from Design Spec §3.3.A:
+ * - Dedicated empty cwd (never the untrusted target repo)
+ * - Dedicated agentDir (never ~/.pi/agent)
+ * - Resource loader disables extensions/skills/prompts/themes/contextFiles
+ * - Exact 4-tool allowlist (no built-in bash/read/write/edit)
+ * - Explicit pinned model & API key provider assertion (rejects google-ai-ultra)
+ * - Hard exploration call block & real-time USD cost cap
+ */
+export async function createHardenedSession(
+  options: HardenedSessionOptions,
+): Promise<HardenedSessionHandle> {
+  const { config } = options;
+  const canonicalRepoRoot = realpathSync(options.repoRoot);
+
+  if (!config.allowedProviders.includes(config.provider)) {
+    throw new Error(
+      `Provider "${config.provider}" is not in allowedProviders (${config.allowedProviders.join(", ")})`,
+    );
+  }
+  if (config.provider === "google-ai-ultra") {
+    throw new Error("Analysis engine must never use google-ai-ultra OAuth provider");
+  }
+  if (!config.apiKey) {
+    throw new Error("Missing API key (set GEMINI_API_KEY in .env)");
+  }
+
+  mkdirSync(config.agentDir, { recursive: true });
+  const emptyCwd = mkdtempSync(join(tmpdir(), "anatomy-cwd-"));
+
+  const modelRuntime = await ModelRuntime.create({
+    authPath: join(config.agentDir, "auth.json"),
+    modelsPath: join(config.agentDir, "models.json"),
+  });
+  await modelRuntime.setRuntimeApiKey(config.provider, config.apiKey);
+
+  const model = modelRuntime.getModel(config.provider, config.modelId);
+  if (!model) {
+    rmSync(emptyCwd, { recursive: true, force: true });
+    throw new Error(`Model not found: ${config.provider}/${config.modelId}`);
+  }
+
+  const state: ToolSuiteState = {
+    readRanges: [],
+    draft: { sections: {}, finalized: false },
+    explorationCalls: 0,
+    maxToolCalls: config.maxToolCalls,
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      totalTokens: 0,
+      totalCostUsd: 0,
+      costExceeded: false,
+    },
+  };
+
+  const sessionBox: { current?: AgentSession } = {};
+  let nudgedOnce = false;
+
+  const guardrailExtension: InlineExtension = (pi) => {
+    pi.on("tool_call", (event) => {
+      if (event.toolName !== "submit_report") {
+        // Hard block excess calls even within a parallel batch
+        if (state.explorationCalls >= config.maxToolCalls) {
+          sessionBox.current?.setActiveToolsByName(["submit_report"]);
+          return {
+            block: true,
+            reason: `探索预算已用完（上限 ${config.maxToolCalls} 次），请立即调用 submit_report 提交报告。`,
+          };
+        }
+        state.explorationCalls += 1;
+        if (state.explorationCalls >= config.maxToolCalls) {
+          sessionBox.current?.setActiveToolsByName(["submit_report"]);
+        }
+      }
+      return undefined;
+    });
+
+    pi.on("message_end", (event) => {
+      const msg = event.message as {
+        role?: string;
+        usage?: {
+          input?: number;
+          output?: number;
+          cacheRead?: number;
+          totalTokens?: number;
+          cost?: { total?: number };
+        };
+      };
+      if (msg.role === "assistant" && msg.usage) {
+        state.usage.inputTokens += msg.usage.input ?? 0;
+        state.usage.outputTokens += msg.usage.output ?? 0;
+        state.usage.cacheReadTokens += msg.usage.cacheRead ?? 0;
+        state.usage.totalTokens += msg.usage.totalTokens ?? 0;
+        state.usage.totalCostUsd += msg.usage.cost?.total ?? 0;
+
+        if (state.usage.totalCostUsd >= config.maxCostUsd) {
+          state.usage.costExceeded = true;
+          void sessionBox.current?.abort();
+        }
+      }
+      return undefined;
+    });
+
+    pi.on("agent_before_settle", () => {
+      if (!state.draft.finalized && !state.usage.costExceeded && !nudgedOnce) {
+        nudgedOnce = true;
+        return {
+          continue: true,
+          entries: [
+            {
+              type: "custom_message",
+              customType: "anatomy-nudge",
+              content:
+                "你尚未调用 submit_report 完成提交。请立即基于已读取的源码调用 submit_report 提交完整报告并设置 finalize: true。",
+              display: false,
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+  };
+
+  const settingsManager = SettingsManager.inMemory({
+    compaction: { enabled: false },
+  });
+
+  const rawPrompt =
+    options.systemPrompt ?? readFileSync(DEFAULT_SYSTEM_PROMPT_PATH, "utf8");
+  const systemPrompt = rawPrompt.replaceAll(
+    "{{MAX_TOOL_CALLS}}",
+    String(config.maxToolCalls),
+  );
+
+  const resourceLoader = new DefaultResourceLoader({
+    cwd: emptyCwd,
+    agentDir: config.agentDir,
+    settingsManager,
+    noExtensions: true,
+    noSkills: true,
+    noPromptTemplates: true,
+    noThemes: true,
+    noContextFiles: true,
+    systemPrompt,
+    extensionFactories: [
+      guardrailExtension,
+      ...(options.extraExtensionFactories ?? []),
+    ],
+  });
+  await resourceLoader.reload();
+
+  const customTools = createAnatomyTools(canonicalRepoRoot, state);
+
+  const { session } = await createAgentSession({
+    cwd: emptyCwd,
+    agentDir: config.agentDir,
+    modelRuntime,
+    settingsManager,
+    resourceLoader,
+    sessionManager: SessionManager.inMemory(emptyCwd),
+    model,
+    thinkingLevel: config.thinkingLevel,
+    tools: [...ALLOWED_TOOL_NAMES],
+    customTools,
+  });
+
+  sessionBox.current = session;
+
+  // Startup security assertions (Spec §3.3.A)
+  if (!session.model || !config.allowedProviders.includes(session.model.provider)) {
+    session.dispose();
+    rmSync(emptyCwd, { recursive: true, force: true });
+    throw new Error(
+      `Unexpected session provider: ${session.model?.provider ?? "none"}`,
+    );
+  }
+  if (session.model.provider === "google-ai-ultra") {
+    session.dispose();
+    rmSync(emptyCwd, { recursive: true, force: true });
+    throw new Error("google-ai-ultra provider is forbidden in analyzer");
+  }
+
+  const activeTools = session.getActiveToolNames();
+  const hasOnlyAllowed =
+    activeTools.length === ALLOWED_TOOL_NAMES.length &&
+    ALLOWED_TOOL_NAMES.every((name) => activeTools.includes(name));
+  if (!hasOnlyAllowed) {
+    session.dispose();
+    rmSync(emptyCwd, { recursive: true, force: true });
+    throw new Error(`Unexpected active tools: ${activeTools.join(", ")}`);
+  }
+
+  return {
+    session,
+    state,
+    emptyCwd,
+    canonicalRepoRoot,
+    dispose: () => {
+      session.dispose();
+      rmSync(emptyCwd, { recursive: true, force: true });
+    },
+  };
+}

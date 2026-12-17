@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Runtime & state
+*.db
+*.db-wal
+*.db-shm
+.anatomy-work/
+.anatomy-runs/
+/tmp/
+
+# OS & Editor
+.DS_Store
+*.log

@@ -1,0 +1,28 @@
+# repo-anatomy
+
+> 热门开源项目源码导读 — 受代码级硬约束控制的开源项目源码分析引擎与导读图鉴。
+
+## Quickstart (Phase 0)
+
+1. 要求 **Node.js ≥ 22.19** 与 **pnpm**。
+2. 复制环境变量模板并填入 AI Studio 的 `GEMINI_API_KEY`（默认使用 `gemini-4-hydrogen`）：
+
+```bash
+cp .env.example .env
+```
+
+3. 安装依赖并运行安全回归单元测试（无需 API Key）：
+
+```bash
+pnpm install
+pnpm typecheck
+pnpm lint
+pnpm test
+```
+
+4. 验证配置并对任意本地仓库跑通最小分析循环：
+
+```bash
+pnpm anatomy check
+pnpm anatomy analyze /path/to/local/repo
+```
