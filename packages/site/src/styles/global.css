@@ -316,15 +316,39 @@ main {
   color: var(--text-muted);
 }
 
-.meta-banner {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 18px 20px;
-  margin-bottom: 28px;
+/* Report header, rendered from meta.json inside the article card */
+.article-header blockquote {
+  margin: 0.75rem 0 1rem;
+}
+
+.repo-link {
+  margin-left: auto;
+  font-size: 0.85rem;
+}
+
+.article-facts {
+  margin: 14px 0 0;
+  display: grid;
+  gap: 6px;
+  font-size: 0.9rem;
+}
+
+.article-facts > div {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.article-facts dt {
+  flex: none;
+  color: var(--text-subtle);
+}
+
+.article-facts dd {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .meta-banner-row {
@@ -338,6 +362,10 @@ main {
   font-size: 0.82rem;
   color: var(--text-subtle);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+.article-header .meta-provenance {
+  margin: 12px 0 0;
 }
 
 .prose {
@@ -421,8 +449,92 @@ main {
   border-radius: 8px;
   padding: 16px;
   margin: 1.25rem 0;
+}
+
+.mermaid-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 8px;
+  font-size: 0.8rem;
+  color: var(--text-subtle);
+}
+
+.mermaid-box:not(.is-zoomable) .mermaid-toolbar {
+  display: none;
+}
+
+.mermaid-hint {
+  display: none;
+}
+
+.mermaid-box.is-wide .mermaid-hint {
+  display: inline;
+}
+
+.mermaid-zoom,
+.mermaid-dialog-close {
+  margin-left: auto;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 3px 12px;
+  cursor: pointer;
+}
+
+.mermaid-zoom:hover,
+.mermaid-dialog-close:hover {
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
+.mermaid-scroll {
   overflow-x: auto;
   text-align: center;
+}
+
+.mermaid-box.is-wide .mermaid-scroll {
+  text-align: left;
+}
+
+.mermaid-dialog {
+  width: min(96vw, 1600px);
+  height: 92vh;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #ffffff;
+}
+
+.mermaid-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.mermaid-dialog::backdrop {
+  background: rgba(24, 24, 27, 0.55);
+}
+
+.mermaid-dialog-close {
+  align-self: flex-end;
+  margin: 10px 12px 0;
+}
+
+.mermaid-dialog-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+}
+
+.mermaid-dialog-stage svg {
+  display: block;
+  margin: 0 auto;
 }
 
 @media (max-width: 640px) {

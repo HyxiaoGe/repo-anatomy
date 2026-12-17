@@ -1,9 +1,11 @@
 import type { Root } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm);
+// Same parser stack as the site (packages/site/src/lib/content.ts), so the check sees what gets rendered.
+const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly);
 
 interface MdNode {
   type: string;

@@ -187,6 +187,23 @@ describe("P1: markdown safety is checked on the parsed tree", () => {
   });
 });
 
+describe("Site fixes: ** next to CJK punctuation parses the way the site renders it", () => {
+  const hosts = new Set(["github.com"]);
+  const countStrong = (markdown: string) =>
+    (JSON.stringify(parseMarkdown(markdown)).match(/"type":"strong"/g) ?? []).length;
+
+  it.each([
+    ["curly quotes inside the bold (hono report)", "Hono 采用**“Web Standards 内核”**的分层架构"],
+    ["full-width parenthesis inside the bold (ripgrep report)", "采用**内部迭代（Push 模型）**而非外部迭代器"],
+  ])("parses %s as strong", (_label, markdown) => {
+    expect(countStrong(markdown)).toBe(1);
+  });
+
+  it("still finds a disallowed link wrapped in CJK bold", () => {
+    expect(findMarkdownSafetyIssues("采用**“[下载](https://evil.com/x)”**的", hosts).length).toBeGreaterThan(0);
+  });
+});
+
 describe("P1: report.md rendering escapes every model-written plain-text field", () => {
   it("cannot inject HTML, markdown links or headings through titles, one-liner, domains, symbols or paths", () => {
     const evil = "<img src=x onerror=alert(1)> [点我](javascript:alert(1)) **粗体** <!-- 注释 -->";

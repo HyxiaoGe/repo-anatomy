@@ -1,15 +1,17 @@
 import type { Root } from "mdast";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 /**
  * Markdown safety checks built on the same parser stack the Astro site renders with
- * (remark-parse + remark-gfm). Checking the parsed tree, instead of guessing with regexes,
- * means "what we validate" and "what gets rendered" cannot drift apart.
+ * (remark-parse + remark-gfm + remark-cjk-friendly). Checking the parsed tree, instead of guessing
+ * with regexes, means "what we validate" and "what gets rendered" cannot drift apart.
+ * remark-cjk-friendly lets `**` work next to CJK punctuation, e.g. 采用**“X”**的.
  */
 
-const markdownParser = unified().use(remarkParse).use(remarkGfm);
+const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly);
 
 export function parseMarkdown(markdown: string): Root {
   return markdownParser.parse(markdown);

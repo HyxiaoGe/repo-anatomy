@@ -27,30 +27,48 @@ const diffLabel: Record<string, string> = {
   <div class="article-wrap">
     <a href="/" class="back-link">← 返回全部导读</a>
 
-    <section class="meta-banner">
-      <div class="meta-banner-row">
-        <span class="pill pill-lang">{meta.primaryLanguage}</span>
-        <span class={`pill pill-diff-${meta.difficulty}`}>
-          {diffLabel[meta.difficulty] ?? meta.difficulty}
-        </span>
-        {meta.domains.map((d) => <span class="pill">{d}</span>)}
-        {meta.repoUrl && (
-          <a href={meta.repoUrl} target="_blank" rel="noopener noreferrer" style="margin-left:auto;font-size:0.85rem;">
+    <article class="prose" data-pagefind-body>
+      <!-- The header comes from meta.json; the report body (html) starts at its first section. -->
+      <header class="article-header">
+        <h1>{meta.title}</h1>
+        <blockquote><p>{meta.oneLiner}</p></blockquote>
+        <div class="meta-banner-row">
+          <span class="pill pill-lang">{meta.primaryLanguage}</span>
+          <span class={`pill pill-diff-${meta.difficulty}`}>
+            {diffLabel[meta.difficulty] ?? meta.difficulty}
+          </span>
+          {meta.domains.map((d) => <span class="pill">{d}</span>)}
+          <a href={meta.repoUrl} class="repo-link" target="_blank" rel="noopener noreferrer">
             GitHub 仓库 ↗
           </a>
-        )}
-      </div>
-      <div class="meta-provenance">
-        由 {meta.model} 基于 commit {meta.commitSha.slice(0, 7)} 生成于 {meta.generatedAt}
-      </div>
-    </section>
-
-    <article class="prose" data-pagefind-body set:html={html} />
+        </div>
+        <dl class="article-facts">
+          <div>
+            <dt>核心入口</dt>
+            <dd>{meta.coreEntrypoints.map((path) => <code>{path}</code>)}</dd>
+          </div>
+          {meta.competitors.length > 0 && (
+            <div>
+              <dt>同类竞品</dt>
+              <dd>{meta.competitors.map((repo) => <code>{repo}</code>)}</dd>
+            </div>
+          )}
+        </dl>
+        <p class="meta-provenance">
+          由 {meta.model} 基于 commit {meta.commitSha.slice(0, 7)} 生成于 {meta.generatedAt}
+        </p>
+      </header>
+      <Fragment set:html={html} />
+    </article>
   </div>
 
   {meta.hasMermaid && (
     <script>
       import mermaid from "mermaid";
+
+      // A diagram that would have to shrink below this scale to fit the column is shown at its
+      // natural size instead (scrolls sideways, plus a zoom view), so its labels stay readable.
+      const MIN_FIT_SCALE = 0.75;
 
       mermaid.initialize({
         startOnLoad: false,
@@ -58,21 +76,118 @@ const diffLabel: Record<string, string> = {
         theme: "neutral",
       });
 
-      const codeBlocks = document.querySelectorAll("pre > code.language-mermaid");
-      codeBlocks.forEach((codeEl, idx) => {
+      const boxes: HTMLElement[] = [];
+      document.querySelectorAll("pre > code.language-mermaid").forEach((codeEl, idx) => {
         const pre = codeEl.parentElement;
         if (!pre) return;
-        const container = document.createElement("div");
-        container.className = "mermaid-box";
+        const box = document.createElement("div");
+        box.className = "mermaid-box";
+        const scroller = document.createElement("div");
+        scroller.className = "mermaid-scroll";
         const diagram = document.createElement("div");
         diagram.className = "mermaid";
         diagram.id = `mermaid-diagram-${idx}`;
         diagram.textContent = codeEl.textContent ?? "";
-        container.appendChild(diagram);
-        pre.replaceWith(container);
+        scroller.appendChild(diagram);
+        box.appendChild(scroller);
+        pre.replaceWith(box);
+        boxes.push(box);
       });
 
-      void mermaid.run({ querySelector: ".mermaid" });
+      function naturalSize(svg: SVGSVGElement): { width: number; height: number } {
+        const viewBox = svg.viewBox?.baseVal;
+        if (viewBox && viewBox.width > 0 && viewBox.height > 0) {
+          return { width: viewBox.width, height: viewBox.height };
+        }
+        const rect = svg.getBoundingClientRect();
+        return { width: rect.width, height: rect.height };
+      }
+
+      function fit(box: HTMLElement): void {
+        const scroller = box.querySelector<HTMLElement>(".mermaid-scroll");
+        const svg = scroller?.querySelector<SVGSVGElement>("svg");
+        if (!scroller || !svg) return;
+        const natural = naturalSize(svg);
+        if (!natural.width) return;
+        const wide = scroller.clientWidth / natural.width < MIN_FIT_SCALE;
+        box.classList.toggle("is-wide", wide);
+        // Zooming only helps when the diagram is not already shown in full at its natural size.
+        box.classList.toggle("is-zoomable", natural.width > scroller.clientWidth);
+        svg.style.width = wide ? `${natural.width}px` : "100%";
+        svg.style.maxWidth = wide ? "none" : `${natural.width}px`;
+        svg.style.height = "auto";
+      }
+
+      // Zoom view: one shared <dialog>. The SVG is moved into it and back (not cloned), so the ids
+      // Mermaid uses for arrow markers and styles stay unique on the page.
+      const dialog = document.createElement("dialog");
+      dialog.className = "mermaid-dialog";
+      dialog.setAttribute("aria-label", "放大查看图表");
+      const closeButton = document.createElement("button");
+      closeButton.type = "button";
+      closeButton.className = "mermaid-dialog-close";
+      closeButton.textContent = "关闭";
+      const stage = document.createElement("div");
+      stage.className = "mermaid-dialog-stage";
+      dialog.append(closeButton, stage);
+      document.body.appendChild(dialog);
+
+      let restore: (() => void) | null = null;
+
+      function openZoom(box: HTMLElement): void {
+        const holder = box.querySelector<HTMLElement>(".mermaid");
+        const svg = holder?.querySelector<SVGSVGElement>("svg");
+        if (!holder || !svg) return;
+        const natural = naturalSize(svg);
+        stage.appendChild(svg);
+        dialog.showModal();
+        // Fill the screen, but never show the diagram smaller than its natural size.
+        const style = getComputedStyle(stage);
+        const availWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const availHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+        const scale = Math.max(1, Math.min(availWidth / natural.width, availHeight / natural.height));
+        svg.style.width = `${natural.width * scale}px`;
+        svg.style.maxWidth = "none";
+        svg.style.height = "auto";
+        restore = () => {
+          holder.appendChild(svg);
+          fit(box);
+        };
+      }
+
+      closeButton.addEventListener("click", () => dialog.close());
+      dialog.addEventListener("click", (event) => {
+        if (event.target === dialog) dialog.close(); // a click on the backdrop
+      });
+      dialog.addEventListener("close", () => {
+        restore?.();
+        restore = null;
+      });
+
+      void mermaid.run({ querySelector: ".mermaid", suppressErrors: true }).then(() => {
+        for (const box of boxes) {
+          if (!box.querySelector(".mermaid-scroll svg")) continue; // failed to render: leave as is
+          const toolbar = document.createElement("div");
+          toolbar.className = "mermaid-toolbar";
+          const hint = document.createElement("span");
+          hint.className = "mermaid-hint";
+          hint.textContent = "图较宽，可左右滑动查看";
+          const zoomButton = document.createElement("button");
+          zoomButton.type = "button";
+          zoomButton.className = "mermaid-zoom";
+          zoomButton.textContent = "放大查看";
+          zoomButton.addEventListener("click", () => openZoom(box));
+          toolbar.append(hint, zoomButton);
+          box.prepend(toolbar);
+          fit(box);
+        }
+      });
+
+      let resizeTimer: number | undefined;
+      window.addEventListener("resize", () => {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = window.setTimeout(() => boxes.forEach(fit), 150);
+      });
     </script>
   )}
 </BaseLayout>

@@ -4,8 +4,10 @@ import {
   PublishedRepoMetaSchema,
   type PublishedRepoMeta,
 } from "@repo-anatomy/schema";
+import type { Root } from "mdast";
 import rehypeSanitize, { defaultSchema, type Options as SanitizeOptions } from "rehype-sanitize";
 import rehypeStringify from "rehype-stringify";
+import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
@@ -31,9 +33,27 @@ const sanitizeSchema: SanitizeOptions = {
   },
 };
 
+/**
+ * report.md opens with the title, the one-liner and a facts list, so the file reads well on its own
+ * (e.g. on GitHub). The report page renders those from meta.json in its header, so the body starts
+ * at the first section heading instead of showing them twice.
+ */
+function remarkDropReportHeader() {
+  return (tree: Root) => {
+    const firstSection = tree.children.findIndex(
+      (node) => node.type === "heading" && node.depth === 2,
+    );
+    if (firstSection > 0) tree.children.splice(0, firstSection);
+  };
+}
+
+// Parser plugins must match the analyzer and publisher safety checks (markdown-safety.ts,
+// safety-check.ts), so what they validate is what gets rendered here.
 const markdownRenderer = unified()
   .use(remarkParse)
   .use(remarkGfm)
+  .use(remarkCjkFriendly)
+  .use(remarkDropReportHeader)
   .use(remarkRehype, { allowDangerousHtml: false })
   .use(rehypeSanitize, sanitizeSchema)
   .use(rehypeStringify);
