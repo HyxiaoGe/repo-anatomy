@@ -1,14 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import {
-  REQUIRED_SECTION_IDS,
-  SubmitReportArgsSchema,
-  type RepoMeta,
-  type ReportSectionPayload,
-  type SectionId,
-} from "@repo-anatomy/schema";
+import { SubmitReportArgsSchema, type ReportDraft } from "@repo-anatomy/schema";
 import { z } from "zod";
 import {
   assertReadableSourceFile,
@@ -18,6 +12,11 @@ import {
   RG_EXCLUDE_GLOBS,
   safeResolveInRepo,
 } from "../safe-fs.js";
+import {
+  validateReportSubmission,
+  type CompetitorCheckResult,
+  type ValidationOptions,
+} from "../validator.js";
 
 export const ALLOWED_TOOL_NAMES = [
   "repo_tree",
@@ -34,12 +33,6 @@ export interface ReadRangeRecord {
   endLine: number;
 }
 
-export interface ReportDraft {
-  meta?: RepoMeta;
-  sections: Partial<Record<SectionId, ReportSectionPayload>>;
-  finalized: boolean;
-}
-
 export interface UsageTracker {
   inputTokens: number;
   outputTokens: number;
@@ -54,6 +47,12 @@ export interface ToolSuiteState {
   draft: ReportDraft;
   explorationCalls: number;
   maxToolCalls: number;
+  validationFailures: number;
+  maxRepairAttempts: number;
+  validationExhausted: boolean;
+  lastValidationErrors: string[];
+  /** Non-blocking findings for human review (e.g. competitors GitHub could not confirm). */
+  validationWarnings: string[];
   usage: UsageTracker;
 }
 
@@ -132,7 +131,6 @@ export function executeRepoSearch(
   if (res.error) {
     throw res.error;
   }
-  // rg exits 1 when no matches found
   if (res.status !== 0 && res.status !== 1) {
     throw new Error(`rg failed (exit ${res.status}): ${res.stderr.trim()}`);
   }
@@ -185,8 +183,13 @@ export function executeRepoTree(
 export function createAnatomyTools(
   repoRoot: string,
   state: ToolSuiteState,
+  validationConfig: Omit<ValidationOptions, "repoRoot" | "readRanges"> = {},
 ): ToolDefinition[] {
   const canonicalRoot = realpathSync(repoRoot);
+  const competitorCache = new Map<string, CompetitorCheckResult>();
+  const recordWarning = (message: string): void => {
+    if (!state.validationWarnings.includes(message)) state.validationWarnings.push(message);
+  };
 
   const repoTreeTool: ToolDefinition = {
     name: "repo_tree",
@@ -230,6 +233,8 @@ export function createAnatomyTools(
       const { path: relPath, startLine, endLine } = RepoReadArgsSchema.parse(rawParams ?? {});
       const absPath = safeResolveInRepo(canonicalRoot, relPath);
       assertReadableSourceFile(absPath, relPath);
+      // Record the canonical path ("./src//a.ts" -> "src/a.ts") so citations match what was read.
+      const canonicalRel = relative(canonicalRoot, absPath).split(sep).join("/");
 
       const allLines = readFileSync(absPath, "utf8").split("\n");
       const effectiveStart = Math.min(startLine, Math.max(1, allLines.length));
@@ -241,7 +246,7 @@ export function createAnatomyTools(
       );
 
       state.readRanges.push({
-        path: relPath,
+        path: canonicalRel,
         startLine: effectiveStart,
         endLine: effectiveEnd,
       });
@@ -251,10 +256,10 @@ export function createAnatomyTools(
         .map((line, idx) => `${effectiveStart + idx}: ${line}`)
         .join("\n");
 
-      const header = `# ${relPath} (lines ${effectiveStart}-${effectiveEnd} of ${allLines.length})\n`;
+      const header = `# ${canonicalRel} (lines ${effectiveStart}-${effectiveEnd} of ${allLines.length})\n`;
       return {
         content: [{ type: "text", text: appendBudgetNotice(header + numbered, state) }],
-        details: { path: relPath, startLine: effectiveStart, endLine: effectiveEnd },
+        details: { path: canonicalRel, startLine: effectiveStart, endLine: effectiveEnd },
       };
     },
   };
@@ -263,41 +268,83 @@ export function createAnatomyTools(
     name: "submit_report",
     label: "submit_report",
     description:
-      "Submit or update report meta and sections. Set finalize=true once all required sections are complete.",
+      "Submit or update report meta and sections (meta, positioning, architecture, tour, gems, comparison, health). Validates citations, Mermaid syntax, and output safety. Set finalize=true when complete.",
     parameters: asPiParameters(SubmitReportArgsSchema),
     async execute(_toolCallId, rawParams) {
       const parsed = SubmitReportArgsSchema.parse(rawParams ?? {});
-      if (parsed.meta) {
-        state.draft.meta = parsed.meta;
-      }
-      if (parsed.sections) {
-        for (const sec of parsed.sections) {
-          state.draft.sections[sec.sectionId] = sec;
-        }
-      }
 
-      const missing: string[] = [];
-      if (!state.draft.meta) missing.push("meta");
-      for (const reqId of REQUIRED_SECTION_IDS) {
-        if (!state.draft.sections[reqId]) missing.push(`section:${reqId}`);
-      }
+      // Build candidate draft to check completeness without polluting accepted sections on failure
+      const candidateDraft: ReportDraft = {
+        ...state.draft,
+        ...(parsed.meta ? { meta: parsed.meta } : {}),
+        ...(parsed.positioning ? { positioning: parsed.positioning } : {}),
+        ...(parsed.architecture ? { architecture: parsed.architecture } : {}),
+        ...(parsed.tour ? { tour: parsed.tour } : {}),
+        ...(parsed.gems ? { gems: parsed.gems } : {}),
+        ...(parsed.comparison ? { comparison: parsed.comparison } : {}),
+        ...(parsed.health ? { health: parsed.health } : {}),
+      };
 
-      if (parsed.finalize) {
-        if (missing.length > 0) {
+      const errors = await validateReportSubmission(parsed, candidateDraft, {
+        competitorCache,
+        onWarning: recordWarning,
+        ...validationConfig,
+        repoRoot: canonicalRoot,
+        readRanges: state.readRanges,
+      });
+
+      // Persist sections that had zero errors
+      const failedSections = new Set(errors.map((e) => e.section.split("[")[0]));
+      if (parsed.meta && !failedSections.has("meta")) state.draft.meta = parsed.meta;
+      if (parsed.positioning && !failedSections.has("positioning"))
+        state.draft.positioning = parsed.positioning;
+      if (parsed.architecture && !failedSections.has("architecture"))
+        state.draft.architecture = parsed.architecture;
+      if (parsed.tour && !failedSections.has("tour")) state.draft.tour = parsed.tour;
+      if (parsed.gems && !failedSections.has("gems")) state.draft.gems = parsed.gems;
+      if (parsed.comparison && !failedSections.has("comparison"))
+        state.draft.comparison = parsed.comparison;
+      if (parsed.health && !failedSections.has("health")) state.draft.health = parsed.health;
+
+      if (errors.length > 0) {
+        state.validationFailures += 1;
+        state.lastValidationErrors = errors.map((e) => `[${e.section}] ${e.message}`);
+        const remainingRepairs = Math.max(
+          0,
+          state.maxRepairAttempts + 1 - state.validationFailures,
+        );
+
+        if (state.validationFailures > state.maxRepairAttempts) {
+          state.validationExhausted = true;
           return {
             content: [
               {
                 type: "text",
-                text: `Validation failed: missing required fields: ${missing.join(", ")}`,
+                text: `校验失败且已达到最大修复次数上限（${state.maxRepairAttempts} 次），终止会话：\n${state.lastValidationErrors.join("\n")}`,
               },
             ],
-            details: { ok: false, missing },
+            details: { ok: false, errors, exhausted: true },
             isError: true,
+            terminate: true,
           };
         }
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: `以下板块校验未通过（剩余修复机会：${remainingRepairs} 次；已通过的板块已保留，只需重交出错板块）：\n${state.lastValidationErrors.join("\n")}`,
+            },
+          ],
+          details: { ok: false, errors, remainingRepairs },
+          isError: true,
+        };
+      }
+
+      if (parsed.finalize) {
         state.draft.finalized = true;
         return {
-          content: [{ type: "text", text: "Report accepted and finalized." }],
+          content: [{ type: "text", text: "全部板块校验通过，报告已定稿。" }],
           details: { ok: true, finalized: true },
           terminate: true,
         };
@@ -307,13 +354,10 @@ export function createAnatomyTools(
         content: [
           {
             type: "text",
-            text:
-              missing.length === 0
-                ? "Draft updated. All required fields present; call with finalize=true to complete."
-                : `Draft updated. Still missing: ${missing.join(", ")}`,
+            text: "本次提交的板块校验通过并已暂存。补齐其余必填板块后请带 finalize: true 提交。",
           },
         ],
-        details: { ok: true, missing },
+        details: { ok: true },
       };
     },
   };

@@ -1,0 +1,486 @@
+import { readFileSync, realpathSync } from "node:fs";
+import { posix, relative, sep } from "node:path";
+import {
+  isValidOwnerRepo,
+  type Evidence,
+  type ReportDraft,
+  type SubmitReportArgs,
+} from "@repo-anatomy/schema";
+import { JSDOM } from "jsdom";
+import {
+  codeSpan,
+  findLinksInPlainText,
+  findMarkdownSafetyIssues,
+  isSafeRepoPath,
+} from "./markdown-safety.js";
+import { assertReadableSourceFile, safeResolveInRepo } from "./safe-fs.js";
+import type { ReadRangeRecord } from "./tools/index.js";
+
+export interface ValidationErrorItem {
+  section: string;
+  message: string;
+}
+
+/** "unknown" means existence could not be confirmed (rate limit, network error): warn, never fail. */
+export type CompetitorStatus = "exists" | "missing" | "unknown";
+
+export interface CompetitorCheckResult {
+  status: CompetitorStatus;
+  detail?: string;
+}
+
+export interface ValidationOptions {
+  repoRoot: string;
+  readRanges: ReadRangeRecord[];
+  allowedHosts?: string[];
+  checkCompetitorsOnline?: boolean;
+  githubToken?: string;
+  /** Test/injection hook. `true`/`false` are accepted as exists/missing for backward compatibility. */
+  competitorChecker?: (ownerRepo: string) => Promise<boolean | CompetitorStatus>;
+  /** Per-run cache so repair attempts do not re-query GitHub for the same competitor. */
+  competitorCache?: Map<string, CompetitorCheckResult>;
+  /** Receives non-blocking findings (e.g. competitors that could not be confirmed). */
+  onWarning?: (message: string) => void;
+}
+
+/** Longest line span a single evidence item or inline citation may cover. */
+export const MAX_CITED_LINES = 60;
+
+const CITATION_REGEX = /\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]/g;
+const MERMAID_BLOCK_REGEX = /```mermaid\r?\n([\s\S]*?)```/g;
+
+let mermaidInitPromise: Promise<{ parse: (code: string) => Promise<unknown> }> | null = null;
+
+async function getMermaidParser(): Promise<{ parse: (code: string) => Promise<unknown> }> {
+  if (!mermaidInitPromise) {
+    mermaidInitPromise = (async () => {
+      const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+        pretendToBeVisual: true,
+      });
+      const win = dom.window as unknown as Record<string, unknown>;
+      for (const k of [
+        "window",
+        "document",
+        "navigator",
+        "Element",
+        "HTMLElement",
+        "SVGElement",
+        "DOMParser",
+        "Node",
+      ]) {
+        if (!(k in globalThis)) {
+          Object.defineProperty(globalThis, k, { value: win[k], configurable: true });
+        }
+      }
+      const mod = await import("mermaid");
+      const mermaid = mod.default;
+      mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+      return mermaid;
+    })();
+  }
+  return mermaidInitPromise;
+}
+
+/** Normalizes a repository-relative path for comparison ("./src//a.ts" -> "src/a.ts"). */
+export function normalizeRepoRelPath(path: string): string {
+  return posix.normalize(path.replace(/\\/g, "/")).replace(/^(\.\/)+/, "");
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Resolves a cited path through safe-fs and returns its canonical repository-relative form.
+ * Paths with characters that could break markdown links or code spans are rejected.
+ */
+function resolveCitedFile(
+  repoRoot: string,
+  rawPath: string,
+): { abs: string; rel: string } | { error: string } {
+  try {
+    const canonicalRoot = realpathSync(repoRoot);
+    const abs = safeResolveInRepo(canonicalRoot, rawPath);
+    assertReadableSourceFile(abs, rawPath);
+    const rel = relative(canonicalRoot, abs).split(sep).join("/");
+    if (!isSafeRepoPath(rel)) {
+      return {
+        error: `路径包含不支持的字符（每段只允许字母、数字和 ._@+-）: ${rawPath}，请改为引用其他文件`,
+      };
+    }
+    return { abs, rel };
+  } catch (err) {
+    return { error: errorText(err) };
+  }
+}
+
+function isLineRead(readRanges: ReadRangeRecord[], rel: string, line: number): boolean {
+  return readRanges.some(
+    (r) => normalizeRepoRelPath(r.path) === rel && r.startLine <= line && line <= r.endLine,
+  );
+}
+
+function validateEvidenceItem(
+  section: string,
+  ev: Evidence,
+  repoRoot: string,
+  readRanges: ReadRangeRecord[],
+  errors: ValidationErrorItem[],
+): void {
+  const ref = `${ev.path}#L${ev.startLine}-L${ev.endLine}`;
+  const resolved = resolveCitedFile(repoRoot, ev.path);
+  if ("error" in resolved) {
+    errors.push({ section, message: `引用路径无效 (${ev.path}): ${resolved.error}` });
+    return;
+  }
+
+  const lines = readFileSync(resolved.abs, "utf8").split("\n");
+  if (ev.startLine < 1 || ev.endLine > lines.length || ev.endLine < ev.startLine) {
+    errors.push({
+      section,
+      message: `引用行号越界 (${ref}，文件共 ${lines.length} 行)`,
+    });
+    return;
+  }
+
+  const span = ev.endLine - ev.startLine + 1;
+  if (span > MAX_CITED_LINES) {
+    errors.push({
+      section,
+      message: `引用范围过长 (${ref} 共 ${span} 行，上限 ${MAX_CITED_LINES} 行)，请缩小到符号所在的那段代码`,
+    });
+    return;
+  }
+
+  const symbolLines: number[] = [];
+  for (let n = ev.startLine; n <= ev.endLine; n++) {
+    if (lines[n - 1].includes(ev.symbol)) symbolLines.push(n);
+  }
+  if (symbolLines.length === 0) {
+    errors.push({
+      section,
+      message: `引用符号 "${ev.symbol}" 未出现在 ${ref}`,
+    });
+    return;
+  }
+
+  if (!symbolLines.some((n) => isLineRead(readRanges, resolved.rel, n))) {
+    errors.push({
+      section,
+      message: `未实际读取过引用范围 ${ref}：符号 "${ev.symbol}" 所在的第 ${symbolLines.join("、")} 行不在 repo_read 读过的范围内（必须先用 repo_read 读取）`,
+    });
+  }
+}
+
+function validateInlineCitations(
+  section: string,
+  markdown: string,
+  repoRoot: string,
+  readRanges: ReadRangeRecord[],
+  errors: ValidationErrorItem[],
+): void {
+  for (const match of markdown.matchAll(CITATION_REGEX)) {
+    const rawPath = match[1];
+    const startLine = Number(match[2]);
+    const endLine = match[3] ? Number(match[3]) : startLine;
+    const citation = `[[${rawPath}#L${startLine}${match[3] ? `-L${endLine}` : ""}]]`;
+
+    const resolved = resolveCitedFile(repoRoot, rawPath);
+    if ("error" in resolved) {
+      errors.push({ section, message: `正文引用路径无效 (${citation}): ${resolved.error}` });
+      continue;
+    }
+
+    const lines = readFileSync(resolved.abs, "utf8").split("\n");
+    if (startLine < 1 || endLine > lines.length || endLine < startLine) {
+      errors.push({
+        section,
+        message: `正文引用行号越界 (${citation}，文件共 ${lines.length} 行)`,
+      });
+      continue;
+    }
+
+    const span = endLine - startLine + 1;
+    if (span > MAX_CITED_LINES) {
+      errors.push({
+        section,
+        message: `正文引用范围过长 (${citation} 共 ${span} 行，上限 ${MAX_CITED_LINES} 行)`,
+      });
+      continue;
+    }
+
+    const unread: number[] = [];
+    for (let n = startLine; n <= endLine; n++) {
+      if (!isLineRead(readRanges, resolved.rel, n)) unread.push(n);
+    }
+    if (unread.length > 0) {
+      errors.push({
+        section,
+        message: `正文引用 ${citation} 包含未用 repo_read 读过的行（第 ${unread[0]} 行起），正文引用必须完全落在已读范围内`,
+      });
+    }
+  }
+}
+
+function validateOutputSafety(
+  section: string,
+  markdown: string,
+  allowedHosts: ReadonlySet<string>,
+  errors: ValidationErrorItem[],
+): void {
+  for (const issue of findMarkdownSafetyIssues(markdown, allowedHosts)) {
+    errors.push({ section, message: issue });
+  }
+}
+
+async function validateMermaidBlocks(
+  section: string,
+  markdown: string,
+  errors: ValidationErrorItem[],
+): Promise<void> {
+  const blocks = [...markdown.matchAll(MERMAID_BLOCK_REGEX)].map((m) => m[1]);
+  if (blocks.length === 0) return;
+
+  const mermaid = await getMermaidParser();
+  for (let i = 0; i < blocks.length; i++) {
+    try {
+      await mermaid.parse(blocks[i]);
+    } catch (err) {
+      const firstLine = errorText(err).split("\n")[0].slice(0, 140);
+      errors.push({
+        section,
+        message: `Mermaid 图表 #${i + 1} 语法错误: ${firstLine}`,
+      });
+    }
+  }
+}
+
+/** Hosts that model-written links may point to: GitHub plus any configured extras (e.g. the project homepage). */
+export function buildAllowedHosts(extraHosts: string[] = []): Set<string> {
+  return new Set(["github.com", "docs.github.com", ...extraHosts.map((h) => h.toLowerCase())]);
+}
+
+/**
+ * Plain-text fields (titles, one-liner, domains, ...) are rendered escaped, but GFM still turns
+ * bare URLs, www. addresses and e-mail addresses in them into links, so they must not contain any.
+ */
+function validatePlainText(
+  section: string,
+  field: string,
+  value: string,
+  errors: ValidationErrorItem[],
+): void {
+  const urls = findLinksInPlainText(value);
+  if (urls.length > 0) {
+    errors.push({
+      section,
+      message: `${field} 是纯文本字段，不能包含网址或邮箱地址（渲染时会被自动转成链接）: ${urls.join(", ")}`,
+    });
+  }
+}
+
+/**
+ * Checks whether a GitHub repository exists. Only HTTP 404 counts as "missing";
+ * rate limiting, other HTTP errors and network failures are "unknown".
+ */
+export async function checkCompetitorOnGitHub(
+  ownerRepo: string,
+  githubToken?: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<CompetitorCheckResult> {
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "repo-anatomy",
+  };
+  if (githubToken) {
+    headers.Authorization = `Bearer ${githubToken}`;
+  }
+  try {
+    const res = await fetchImpl(`https://api.github.com/repos/${ownerRepo}`, {
+      headers,
+      signal: AbortSignal.timeout(6000),
+    });
+    if (res.ok) return { status: "exists" };
+    if (res.status === 404) return { status: "missing" };
+    const rateLimited =
+      res.status === 429 ||
+      (res.status === 403 && res.headers.get("x-ratelimit-remaining") === "0");
+    return {
+      status: "unknown",
+      detail: rateLimited
+        ? `GitHub API 限流（HTTP ${res.status}），配置 GITHUB_TOKEN 后每小时 5000 次`
+        : `GitHub API 返回 HTTP ${res.status}`,
+    };
+  } catch (err) {
+    return { status: "unknown", detail: `GitHub API 请求失败: ${errorText(err)}` };
+  }
+}
+
+async function resolveCompetitorStatus(
+  ownerRepo: string,
+  options: ValidationOptions,
+): Promise<CompetitorCheckResult> {
+  const cached = options.competitorCache?.get(ownerRepo);
+  if (cached) return cached;
+
+  let result: CompetitorCheckResult;
+  if (options.competitorChecker) {
+    const raw = await options.competitorChecker(ownerRepo);
+    result = { status: raw === true ? "exists" : raw === false ? "missing" : raw };
+  } else {
+    result = await checkCompetitorOnGitHub(ownerRepo, options.githubToken);
+  }
+  options.competitorCache?.set(ownerRepo, result);
+  return result;
+}
+
+/**
+ * Validates newly submitted sections (and full completeness when finalize=true).
+ * Returns exact per-section error items so the agent only fixes failing sections.
+ */
+export async function validateReportSubmission(
+  submission: SubmitReportArgs,
+  draft: ReportDraft,
+  options: ValidationOptions,
+): Promise<ValidationErrorItem[]> {
+  const errors: ValidationErrorItem[] = [];
+  const allowedHosts = buildAllowedHosts(options.allowedHosts);
+
+  if (submission.meta) {
+    const meta = submission.meta;
+    validatePlainText("meta", "title", meta.title, errors);
+    validatePlainText("meta", "oneLiner", meta.oneLiner, errors);
+    validatePlainText("meta", "primaryLanguage", meta.primaryLanguage, errors);
+    meta.domains.forEach((d, i) => validatePlainText("meta", `domains[${i}]`, d, errors));
+
+    for (const ep of submission.meta.coreEntrypoints) {
+      const resolved = resolveCitedFile(options.repoRoot, ep);
+      if ("error" in resolved) {
+        errors.push({
+          section: "meta",
+          message: `coreEntrypoints 路径无效 (${ep}): ${resolved.error}`,
+        });
+      }
+    }
+
+    for (const comp of submission.meta.competitors) {
+      if (!isValidOwnerRepo(comp)) {
+        errors.push({ section: "meta", message: `竞品格式无效（应为 GitHub 的 owner/repo）: ${comp}` });
+      }
+    }
+
+    if (options.checkCompetitorsOnline || options.competitorChecker) {
+      for (const comp of submission.meta.competitors.filter(isValidOwnerRepo)) {
+        const { status, detail } = await resolveCompetitorStatus(comp, options);
+        if (status === "missing") {
+          errors.push({
+            section: "meta",
+            message: `竞品仓库不存在于 GitHub: ${comp}`,
+          });
+        } else if (status === "unknown") {
+          options.onWarning?.(
+            `竞品 ${comp} 未能确认是否存在${detail ? `（${detail}）` : ""}，已保留，请人工复核`,
+          );
+        }
+      }
+    }
+  }
+
+  const markdownSections: Array<[string, string | undefined]> = [
+    ["positioning", submission.positioning?.markdown],
+    ["architecture", submission.architecture?.markdown],
+    ["comparison", submission.comparison?.markdown],
+    ["health", submission.health?.markdown],
+  ];
+
+  for (const [secName, md] of markdownSections) {
+    if (!md) continue;
+    validateInlineCitations(secName, md, options.repoRoot, options.readRanges, errors);
+    validateOutputSafety(secName, md, allowedHosts, errors);
+    await validateMermaidBlocks(secName, md, errors);
+  }
+
+  if (submission.architecture) {
+    const hasMermaid = /```mermaid\r?\n[\s\S]*?```/.test(submission.architecture.markdown);
+    if (!hasMermaid) {
+      errors.push({
+        section: "architecture",
+        message: "architecture 板块必须包含至少 1 张 ```mermaid 代码块图表",
+      });
+    }
+  }
+
+  if (submission.tour) {
+    for (const step of submission.tour) {
+      const sec = `tour[step=${step.step}]`;
+      validatePlainText(sec, "title", step.title, errors);
+      for (const ev of step.evidence) {
+        validateEvidenceItem(sec, ev, options.repoRoot, options.readRanges, errors);
+      }
+      validateInlineCitations(sec, step.summary, options.repoRoot, options.readRanges, errors);
+      validateOutputSafety(sec, step.summary, allowedHosts, errors);
+    }
+  }
+
+  if (submission.gems) {
+    for (let i = 0; i < submission.gems.length; i++) {
+      const gem = submission.gems[i];
+      const sec = `gems[${i + 1}]`;
+      validatePlainText(sec, "title", gem.title, errors);
+      for (const ev of gem.evidence) {
+        validateEvidenceItem(sec, ev, options.repoRoot, options.readRanges, errors);
+      }
+      validateInlineCitations(sec, gem.summary, options.repoRoot, options.readRanges, errors);
+      validateOutputSafety(sec, gem.summary, allowedHosts, errors);
+    }
+  }
+
+  if (submission.finalize) {
+    if (!draft.meta) errors.push({ section: "meta", message: "缺少 meta 元数据" });
+    if (!draft.positioning) errors.push({ section: "positioning", message: "缺少 positioning 板块" });
+    if (!draft.architecture) errors.push({ section: "architecture", message: "缺少 architecture 板块" });
+    if (!draft.tour) errors.push({ section: "tour", message: "缺少 tour 板块" });
+    if (!draft.gems) errors.push({ section: "gems", message: "缺少 gems 板块（需正好 3 项）" });
+    if (!draft.comparison) errors.push({ section: "comparison", message: "缺少 comparison 板块" });
+  }
+
+  return errors;
+}
+
+/** Commit-pinned GitHub blob URL with each path segment percent-encoded. */
+export function githubBlobUrl(
+  ownerRepo: string,
+  commitSha: string,
+  relPath: string,
+  anchor: string,
+): string {
+  const encodedPath = relPath.split("/").map(encodeURIComponent).join("/");
+  return `https://github.com/${ownerRepo}/blob/${commitSha}/${encodedPath}#${anchor}`;
+}
+
+export function canBuildPermalink(ownerRepo?: string, commitSha?: string): boolean {
+  return Boolean(
+    ownerRepo && commitSha && isValidOwnerRepo(ownerRepo) && /^[0-9a-f]{7,40}$/i.test(commitSha),
+  );
+}
+
+/**
+ * Rewrites `[[path/to/file#L10-L42]]` into commit-pinned GitHub permalinks when ownerRepo & commitSha are available.
+ * Citations whose path is not in the safe character set are left untouched (the validator rejects them).
+ */
+export function rewriteCitationsToPermalinks(
+  markdown: string,
+  ownerRepo?: string,
+  commitSha?: string,
+): string {
+  if (!ownerRepo || !commitSha || !canBuildPermalink(ownerRepo, commitSha)) return markdown;
+  return markdown.replace(
+    CITATION_REGEX,
+    (full, relPath: string, start: string, end?: string) => {
+      const clean = normalizeRepoRelPath(relPath);
+      if (!isSafeRepoPath(clean)) return full;
+      const anchor = end ? `L${start}-L${end}` : `L${start}`;
+      return `[${codeSpan(`${clean}#${anchor}`)}](${githubBlobUrl(ownerRepo, commitSha, clean, anchor)})`;
+    },
+  );
+}

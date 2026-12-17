@@ -17,6 +17,7 @@ import {
   createAnatomyTools,
   type ToolSuiteState,
 } from "./tools/index.js";
+import { MAX_CITED_LINES, type ValidationOptions } from "./validator.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SYSTEM_PROMPT_PATH = resolve(__dirname, "../prompts/system.md");
@@ -26,6 +27,7 @@ export interface HardenedSessionOptions {
   config: AnalyzerConfig;
   systemPrompt?: string;
   extraExtensionFactories?: InlineExtension[];
+  validationConfig?: Omit<ValidationOptions, "repoRoot" | "readRanges">;
 }
 
 export interface HardenedSessionHandle {
@@ -33,7 +35,14 @@ export interface HardenedSessionHandle {
   state: ToolSuiteState;
   emptyCwd: string;
   canonicalRepoRoot: string;
+  /** Version declared in the system prompt header (`<!-- prompt-version: x.y.z -->`). */
+  promptVersion: string;
   dispose: () => void;
+}
+
+/** Reads `<!-- prompt-version: x.y.z -->` from a prompt; falls back when the header is missing. */
+export function readPromptVersion(prompt: string, fallback: string): string {
+  return prompt.match(/<!--\s*prompt-version:\s*([0-9A-Za-z.+-]+)\s*-->/)?.[1] ?? fallback;
 }
 
 /**
@@ -81,9 +90,14 @@ export async function createHardenedSession(
 
   const state: ToolSuiteState = {
     readRanges: [],
-    draft: { sections: {}, finalized: false },
+    draft: { finalized: false },
     explorationCalls: 0,
     maxToolCalls: config.maxToolCalls,
+    validationFailures: 0,
+    maxRepairAttempts: 2,
+    validationExhausted: false,
+    lastValidationErrors: [],
+    validationWarnings: [],
     usage: {
       inputTokens: 0,
       outputTokens: 0,
@@ -100,7 +114,6 @@ export async function createHardenedSession(
   const guardrailExtension: InlineExtension = (pi) => {
     pi.on("tool_call", (event) => {
       if (event.toolName !== "submit_report") {
-        // Hard block excess calls even within a parallel batch
         if (state.explorationCalls >= config.maxToolCalls) {
           sessionBox.current?.setActiveToolsByName(["submit_report"]);
           return {
@@ -143,7 +156,12 @@ export async function createHardenedSession(
     });
 
     pi.on("agent_before_settle", () => {
-      if (!state.draft.finalized && !state.usage.costExceeded && !nudgedOnce) {
+      if (
+        !state.draft.finalized &&
+        !state.usage.costExceeded &&
+        !state.validationExhausted &&
+        !nudgedOnce
+      ) {
         nudgedOnce = true;
         return {
           continue: true,
@@ -168,10 +186,9 @@ export async function createHardenedSession(
 
   const rawPrompt =
     options.systemPrompt ?? readFileSync(DEFAULT_SYSTEM_PROMPT_PATH, "utf8");
-  const systemPrompt = rawPrompt.replaceAll(
-    "{{MAX_TOOL_CALLS}}",
-    String(config.maxToolCalls),
-  );
+  const systemPrompt = rawPrompt
+    .replaceAll("{{MAX_TOOL_CALLS}}", String(config.maxToolCalls))
+    .replaceAll("{{MAX_CITED_LINES}}", String(MAX_CITED_LINES));
 
   const resourceLoader = new DefaultResourceLoader({
     cwd: emptyCwd,
@@ -190,7 +207,11 @@ export async function createHardenedSession(
   });
   await resourceLoader.reload();
 
-  const customTools = createAnatomyTools(canonicalRepoRoot, state);
+  const customTools = createAnatomyTools(
+    canonicalRepoRoot,
+    state,
+    options.validationConfig,
+  );
 
   const { session } = await createAgentSession({
     cwd: emptyCwd,
@@ -236,6 +257,7 @@ export async function createHardenedSession(
     state,
     emptyCwd,
     canonicalRepoRoot,
+    promptVersion: readPromptVersion(rawPrompt, config.promptVersion),
     dispose: () => {
       session.dispose();
       rmSync(emptyCwd, { recursive: true, force: true });

@@ -1,0 +1,134 @@
+import type { Root } from "mdast";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
+/**
+ * Markdown safety checks built on the same parser stack the Astro site renders with
+ * (remark-parse + remark-gfm). Checking the parsed tree, instead of guessing with regexes,
+ * means "what we validate" and "what gets rendered" cannot drift apart.
+ */
+
+const markdownParser = unified().use(remarkParse).use(remarkGfm);
+
+export function parseMarkdown(markdown: string): Root {
+  return markdownParser.parse(markdown);
+}
+
+interface MdNode {
+  type: string;
+  value?: string;
+  url?: string;
+  position?: { start: { line: number } };
+  children?: MdNode[];
+}
+
+function walk(node: MdNode, visit: (n: MdNode) => void): void {
+  visit(node);
+  for (const child of node.children ?? []) {
+    walk(child, visit);
+  }
+}
+
+/** Returns an error message for a disallowed URL, or null when the URL is allowed. */
+export function checkUrl(url: string, allowedHosts: ReadonlySet<string>): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return `链接必须是完整的 https:// 地址（不支持相对链接或省略协议的 //host 写法）: ${url}`;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return `不允许的链接协议 ${parsed.protocol} : ${url}`;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!allowedHosts.has(host)) {
+    return `外链域名不在白名单内: ${host} (${url})`;
+  }
+  return null;
+}
+
+/**
+ * Finds raw HTML and disallowed links in model-written markdown.
+ * Covers inline links, images, autolinks, GFM bare-URL/www/email autolinks and reference definitions.
+ * Code blocks and inline code are not rendered as HTML or links, so they are not inspected here.
+ */
+export function findMarkdownSafetyIssues(
+  markdown: string,
+  allowedHosts: ReadonlySet<string>,
+): string[] {
+  const issues: string[] = [];
+  walk(parseMarkdown(markdown) as unknown as MdNode, (node) => {
+    const where = node.position ? `第 ${node.position.start.line} 行` : "";
+    if (node.type === "html") {
+      const snippet = (node.value ?? "").replace(/\s+/g, " ").slice(0, 60);
+      issues.push(
+        `代码块外禁止原始 HTML 标签（${where}）: ${snippet}。代码中的尖括号（如 Promise<T>）请放进反引号`,
+      );
+      return;
+    }
+    if (
+      (node.type === "link" || node.type === "image" || node.type === "definition") &&
+      typeof node.url === "string"
+    ) {
+      const problem = checkUrl(node.url, allowedHosts);
+      if (problem) {
+        issues.push(`${problem}（${where}）`);
+      }
+    }
+  });
+  return issues;
+}
+
+const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/g;
+
+/**
+ * Renders arbitrary plain text as literal markdown text: newlines become spaces and every
+ * ASCII punctuation character is backslash-escaped (CommonMark allows escaping all of them),
+ * so the text cannot turn into HTML, markdown links, emphasis or headings.
+ *
+ * Escaping does NOT stop GFM bare-URL/www/email autolinks: remark-gfm finds those in text
+ * nodes after escapes are resolved. Use findLinksInPlainText() to reject such values.
+ */
+export function escapeMarkdownText(text: string): string {
+  return text
+    .replace(/\s*[\r\n]+\s*/g, " ")
+    .replace(ASCII_PUNCTUATION, (ch) => `\\${ch}`);
+}
+
+/** URLs that a plain-text value would still turn into once escaped and rendered (GFM autolinks). */
+export function findLinksInPlainText(text: string): string[] {
+  const urls: string[] = [];
+  walk(parseMarkdown(escapeMarkdownText(text)) as unknown as MdNode, (node) => {
+    if ((node.type === "link" || node.type === "image") && typeof node.url === "string") {
+      urls.push(node.url);
+    }
+  });
+  return urls;
+}
+
+/**
+ * Renders arbitrary text as one inline code span. The fence is longer than any backtick run
+ * inside the text, so backticks in file names or symbols cannot close the span early.
+ */
+export function codeSpan(text: string): string {
+  const flat = text.replace(/[\r\n]+/g, " ");
+  const longestRun = Math.max(0, ...(flat.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longestRun + 1);
+  const pad = /^[`\s]|[`\s]$/.test(flat) ? " " : "";
+  return `${fence}${pad}${flat}${pad}${fence}`;
+}
+
+const SAFE_PATH_SEGMENT = /^[\p{L}\p{N}._@+-]+$/u;
+
+/**
+ * Repository paths that may appear in citations and permalinks: letters, digits and `._@+-`
+ * per segment, `/` between segments, no `.`/`..` segments. Excludes spaces, backticks,
+ * brackets, parentheses and angle brackets, which could break markdown links or code spans.
+ */
+export function isSafeRepoPath(path: string): boolean {
+  if (!path || path.length > 300) return false;
+  return path
+    .split("/")
+    .every((segment) => SAFE_PATH_SEGMENT.test(segment) && segment !== "." && segment !== "..");
+}

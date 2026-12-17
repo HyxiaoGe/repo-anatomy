@@ -1,41 +1,10 @@
 #!/usr/bin/env node
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { SECTION_IDS } from "@repo-anatomy/schema";
 import { loadConfig } from "./config.js";
+import { prepareRepo } from "./prepare.js";
+import { findRenderedReportIssues, renderReportMarkdown } from "./render.js";
 import { createHardenedSession } from "./session.js";
-import type { ReportDraft } from "./tools/index.js";
-
-const SECTION_TITLES: Record<(typeof SECTION_IDS)[number], string> = {
-  positioning: "1. 一句话定位与走红背景",
-  architecture: "2. 核心架构图",
-  tour: "3. 源码阅读路线",
-  gems: "4. 3 个值得借鉴的工程亮点",
-  comparison: "5. 选型边界与同类对比",
-  health: "6. 项目健康度",
-};
-
-function renderMarkdown(draft: ReportDraft, modelLabel: string): string {
-  const lines: string[] = [];
-  if (draft.meta) {
-    lines.push(`# ${draft.meta.title}`, "");
-    lines.push(`> ${draft.meta.oneLiner}`, "");
-    lines.push(
-      `- **主语言**：${draft.meta.primaryLanguage}`,
-      `- **领域**：${draft.meta.domains.join(" / ")}`,
-      `- **阅读难度**：${draft.meta.difficulty}`,
-      `- **核心入口**：${draft.meta.coreEntrypoints.map((p) => `\`${p}\``).join(", ")}`,
-      `- **生成模型**：${modelLabel}（Phase 0 未经 validator 校验草稿）`,
-      "",
-    );
-  }
-  for (const id of SECTION_IDS) {
-    const sec = draft.sections[id];
-    if (!sec) continue;
-    lines.push(`## ${SECTION_TITLES[id]}`, "", sec.markdown.trim(), "");
-  }
-  return lines.join("\n");
-}
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -44,11 +13,11 @@ async function main(): Promise<void> {
   if (!command || command === "--help" || command === "-h") {
     console.log(
       [
-        "repo-anatomy (Phase 0 CLI)",
+        "repo-anatomy (Phase 1 CLI)",
         "",
         "Usage:",
-        "  anatomy check                                  Verify config & limits",
-        "  anatomy analyze <local-repo-dir> [--out <dir>] Run Phase 0 analysis loop and save output",
+        "  anatomy check                                            Verify config & limits",
+        "  anatomy analyze <owner/repo | github-url | local-git-dir> [--out <dir>]",
       ].join("\n"),
     );
     return;
@@ -64,49 +33,77 @@ async function main(): Promise<void> {
     console.log("Max cost USD:", config.maxCostUsd);
     console.log("Daily cost USD:", config.dailyCostUsd);
     console.log("GEMINI_API_KEY configured:", Boolean(config.apiKey));
+    console.log(
+      "GITHUB_TOKEN configured:",
+      Boolean(process.env.GITHUB_TOKEN?.trim()),
+      "(optional; raises GitHub API limit from 60 to 5000 requests/hour)",
+    );
     return;
   }
 
   if (command === "analyze") {
     if (!target) {
-      console.error("Error: please specify a local repository directory.");
-      process.exitCode = 1;
-      return;
-    }
-    const repoRoot = resolve(target);
-    if (!existsSync(repoRoot)) {
-      console.error(`Error: directory not found: ${repoRoot}`);
+      console.error("Error: please specify a repository (owner/repo, GitHub URL, or local git dir).");
       process.exitCode = 1;
       return;
     }
 
+    const config = loadConfig();
+    console.log(`[repo-anatomy] Preparing repository (safe shallow clone): ${target}...`);
+    const prepared = await prepareRepo(target);
+    for (const warning of prepared.warnings) {
+      console.warn(`[repo-anatomy] Warning: ${warning}`);
+    }
+
+    const allowedHosts: string[] = [];
+    if (prepared.repoHomepage) {
+      try {
+        allowedHosts.push(new URL(prepared.repoHomepage).hostname);
+      } catch {
+        // Ignore invalid homepage URL
+      }
+    }
+
     const outFlagIdx = args.indexOf("--out");
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const defaultOutDir = resolve(
-      process.cwd(),
-      ".anatomy-runs",
-      `${timestamp}-${basename(repoRoot)}`,
-    );
+    const slug = prepared.ownerRepo
+      ? prepared.ownerRepo.replace("/", "__")
+      : basename(resolve(target));
+    const defaultOutDir = resolve(process.cwd(), ".anatomy-runs", `${timestamp}-${slug}`);
     const outDir =
       outFlagIdx !== -1 && args[outFlagIdx + 1]
         ? resolve(args[outFlagIdx + 1])
         : defaultOutDir;
 
-    const config = loadConfig();
-    const handle = await createHardenedSession({ repoRoot, config });
+    const handle = await createHardenedSession({
+      repoRoot: prepared.repoDir,
+      config,
+      validationConfig: {
+        allowedHosts,
+        checkCompetitorsOnline: Boolean(prepared.ownerRepo),
+        githubToken: process.env.GITHUB_TOKEN?.trim() || undefined,
+      },
+    });
+
     const timer = setTimeout(() => {
       void handle.session.abort();
     }, config.timeoutMs);
 
     try {
       console.log(
-        `[repo-anatomy] Starting analysis on ${handle.canonicalRepoRoot} with ${config.provider}/${config.modelId}...`,
+        `[repo-anatomy] Analyzing commit ${prepared.commitSha.slice(0, 7)} with ${config.provider}/${config.modelId}...`,
       );
       await handle.session.prompt(
-        "请开始分析当前目标仓库：先使用 repo_tree 查看顶层结构，精读核心入口文件，最后调用 submit_report 提交完整的中文深度源码导读报告（包含 meta 与 5 个必选板块，并设置 finalize: true）。",
+        [
+          "请基于以下 Repo Brief 开始深度分析目标仓库，并通过只读工具精读核心源码后调用 `submit_report` 提交全部板块并设置 `finalize: true`。",
+          "",
+          prepared.repoBrief,
+        ].join("\n"),
       );
 
-      const { usage, draft, explorationCalls } = handle.state;
+      const { usage, draft, explorationCalls, validationFailures, validationWarnings } =
+        handle.state;
+      const warnings = [...prepared.warnings, ...validationWarnings];
       mkdirSync(outDir, { recursive: true });
       const draftPath = join(outDir, "draft.json");
       const reportPath = join(outDir, "report.md");
@@ -115,10 +112,14 @@ async function main(): Promise<void> {
         draftPath,
         JSON.stringify(
           {
+            ownerRepo: prepared.ownerRepo,
+            commitSha: prepared.commitSha,
             model: `${config.provider}/${config.modelId}`,
-            promptVersion: config.promptVersion,
+            promptVersion: handle.promptVersion,
             explorationCalls,
+            validationFailures,
             usage,
+            warnings,
             readRanges: handle.state.readRanges,
             draft,
           },
@@ -126,19 +127,34 @@ async function main(): Promise<void> {
           2,
         ),
       );
-      writeFileSync(
-        reportPath,
-        renderMarkdown(draft, `${config.provider}/${config.modelId}`),
-      );
+      const reportMd = renderReportMarkdown(draft, {
+        modelLabel: `${config.provider}/${config.modelId}`,
+        commitSha: prepared.commitSha,
+        ownerRepo: prepared.ownerRepo,
+      });
+      const renderIssues = findRenderedReportIssues(reportMd, allowedHosts);
+      if (renderIssues.length === 0) {
+        writeFileSync(reportPath, reportMd);
+      }
 
       console.log(
-        `[repo-anatomy] Done. Exploration calls: ${explorationCalls}/${config.maxToolCalls}, Finalized: ${draft.finalized}`,
+        `[repo-anatomy] Done. Exploration: ${explorationCalls}/${config.maxToolCalls}, Validation failures: ${validationFailures}, Finalized: ${draft.finalized}`,
       );
       console.log(
         `[repo-anatomy] Usage: totalTokens=${usage.totalTokens} (in=${usage.inputTokens}, cacheRead=${usage.cacheReadTokens}, out=${usage.outputTokens}), estimatedCost=$${usage.totalCostUsd.toFixed(4)} (cap=$${config.maxCostUsd})`,
       );
+      for (const warning of validationWarnings) {
+        console.warn(`[repo-anatomy] Warning: ${warning}`);
+      }
       console.log(`[repo-anatomy] Saved draft:  ${draftPath}`);
-      console.log(`[repo-anatomy] Saved report: ${reportPath}`);
+      if (renderIssues.length === 0) {
+        console.log(`[repo-anatomy] Saved report: ${reportPath}`);
+      } else {
+        console.error(
+          `[repo-anatomy] Refused to write report.md: rendered output failed the safety check:\n  ${renderIssues.join("\n  ")}`,
+        );
+        process.exitCode = 1;
+      }
 
       if (draft.meta) {
         console.log("Title:", draft.meta.title);
@@ -151,12 +167,15 @@ async function main(): Promise<void> {
         );
         process.exitCode = 1;
       } else if (!draft.finalized) {
-        console.error("[repo-anatomy] Failed: agent ended without finalizing report.");
+        console.error(
+          `[repo-anatomy] Failed: report not finalized. Last errors: ${handle.state.lastValidationErrors.join("; ")}`,
+        );
         process.exitCode = 1;
       }
     } finally {
       clearTimeout(timer);
       handle.dispose();
+      prepared.cleanup();
     }
     return;
   }
