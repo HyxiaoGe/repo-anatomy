@@ -20,6 +20,7 @@ import { findRenderedReportIssues, renderReportMarkdown } from "../src/render.js
 import { createAnatomyTools, type ToolSuiteState } from "../src/tools/index.js";
 import {
   checkCompetitorOnGitHub,
+  findRepoReferences,
   validateReportSubmission,
   type CompetitorCheckResult,
 } from "../src/validator.js";
@@ -50,6 +51,7 @@ function newState(): ToolSuiteState {
     validationExhausted: false,
     lastValidationErrors: [],
     validationWarnings: [],
+    validationHistory: [],
     usage: {
       inputTokens: 0,
       outputTokens: 0,
@@ -291,14 +293,36 @@ describe("P1: citations must point at lines that were actually read", () => {
     return errors.map((e) => e.message).join("\n");
   }
 
-  it("rejects an evidence range longer than 60 lines", async () => {
-    const msg = await errorsFor(tourWith([{ path: "src/big.ts", startLine: 5, endLine: 200, symbol: "neverReadFn" }]));
-    expect(msg).toContain("引用范围过长");
+  it("rejects evidence that includes lines that were never read, however short", async () => {
+    const msg = await errorsFor(tourWith([{ path: "src/big.ts", startLine: 9, endLine: 12, symbol: "line 10" }]));
+    expect(msg).toContain("未实际读取过引用范围 src/big.ts#L9-L12：第 11 行起没有用 repo_read 读过");
   });
 
   it("rejects evidence whose symbol sits on a line that was never read", async () => {
     const msg = await errorsFor(tourWith([{ path: "src/big.ts", startLine: 140, endLine: 160, symbol: "neverReadFn" }]));
-    expect(msg).toContain("所在的第 150 行不在 repo_read 读过的范围内");
+    expect(msg).toContain("未实际读取过引用范围 src/big.ts#L140-L160：第 140 行起没有用 repo_read 读过");
+  });
+
+  it("closes the overlap loophole: a wide range that only partly overlaps the reads is rejected", async () => {
+    const msg = await errorsFor(tourWith([{ path: "src/big.ts", startLine: 5, endLine: 200, symbol: "neverReadFn" }]));
+    expect(msg).toContain("第 11 行起没有用 repo_read 读过");
+  });
+
+  it("has no fixed length limit: a long range is accepted when every line was read", async () => {
+    const fullyRead = [
+      { path: "src/big.ts", startLine: 1, endLine: 120 },
+      { path: "src/big.ts", startLine: 121, endLine: 200 },
+    ];
+    const evidence = await errorsFor(
+      tourWith([{ path: "src/big.ts", startLine: 1, endLine: 200, symbol: "neverReadFn" }]),
+      fullyRead,
+    );
+    expect(evidence).toBe("");
+    const inline = await errorsFor(
+      { positioning: { markdown: "详见 [[src/big.ts#L1-L150]] 的完整实现细节。" }, finalize: false },
+      fullyRead,
+    );
+    expect(inline).toBe("");
   });
 
   it("accepts evidence on a read line, comparing normalized paths", async () => {
@@ -398,5 +422,103 @@ describe("P1: competitor checks distinguish missing repos from rate limiting", (
       }) as unknown as typeof fetch,
     );
     expect(failed.warning).toContain("ENOTFOUND");
+  });
+});
+
+describe("Hono run follow-ups: comparison repos must be listed competitors", () => {
+  const baseMeta = () => ({ ...fullValidPayload().meta, lang: "zh-CN" });
+  const comparisonWith = (text: string) => ({
+    markdown: `与同类框架相比：${text}。这一段用于验证对比板块中的仓库引用。`,
+  });
+
+  async function comparisonErrors(
+    comparisonText: string,
+    competitors: string[],
+    checker: (r: string) => Promise<boolean> = async () => true,
+  ): Promise<string> {
+    const repo = createBigFileRepo();
+    const meta = { ...baseMeta(), competitors };
+    const comparison = comparisonWith(comparisonText);
+    const errors = await validateReportSubmission(
+      { meta, comparison, finalize: false } as never,
+      { meta, comparison, finalized: false } as never,
+      { repoRoot: repo, readRanges: [], ownerRepo: "honojs/hono", competitorChecker: checker },
+    );
+    return errors.map((e) => `[${e.section}] ${e.message}`).join("\n");
+  }
+
+  it("finds owner/repo inline code and github.com repository links, ignoring site pages", () => {
+    expect(
+      findRepoReferences(
+        "对比 `kwhitley/itty-router`、[Express](https://github.com/expressjs/express/tree/master)、" +
+          "[话题](https://github.com/topics/router) 和 `not a repo`",
+      ),
+    ).toEqual(["kwhitley/itty-router", "expressjs/express"]);
+  });
+
+  it("rejects a referenced repo that is not in meta.competitors (the itty-router case)", async () => {
+    const msg = await comparisonErrors("`itty-router/itty-router` 更小", ["expressjs/express"]);
+    expect(msg).toContain("[comparison] comparison 中引用的仓库 itty-router/itty-router 不在 meta.competitors 里");
+  });
+
+  it("checks existence once the repo is listed, so a wrong slug still fails", async () => {
+    const msg = await comparisonErrors(
+      "`itty-router/itty-router` 更小",
+      ["itty-router/itty-router"],
+      async (r) => r !== "itty-router/itty-router",
+    );
+    expect(msg).toContain("竞品仓库不存在于 GitHub: itty-router/itty-router");
+    expect(msg).not.toContain("不在 meta.competitors");
+  });
+
+  it("accepts listed repos, links to them, the analyzed repo, its subpath exports and repo paths", async () => {
+    const msg = await comparisonErrors(
+      "`kwhitley/itty-router` 与 [Express](https://github.com/expressjs/express) 各有取舍；" +
+        "`honojs/hono` 的 `hono/tiny` 预设更小，入口在 `src/engine.ts`",
+      ["kwhitley/itty-router", "expressjs/express"],
+    );
+    expect(msg).toBe("");
+  });
+
+  it("cross-checks when meta changes after comparison was accepted, and records every attempt", async () => {
+    const repo = createBigFileRepo();
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {
+      ownerRepo: "honojs/hono",
+      competitorChecker: async () => true,
+    });
+    await runTool(tools, "repo_read", { path: "src/engine.ts" });
+
+    const comparison = comparisonWith("`kwhitley/itty-router` 更小");
+    const first = await runTool(tools, "submit_report", { comparison });
+    expect(resultText(first)).toContain("校验通过并已暂存");
+
+    const payloadWithoutComparison = { ...fullValidPayload(), comparison: undefined };
+    const second = await runTool(tools, "submit_report", payloadWithoutComparison);
+    expect(resultText(second)).toContain("[meta] comparison 中引用的仓库 kwhitley/itty-router 不在 meta.competitors 里");
+    expect(state.draft.meta).toBeUndefined();
+
+    const fixedMeta = { ...payloadWithoutComparison.meta, competitors: ["kwhitley/itty-router"] };
+    const third = await runTool(tools, "submit_report", { ...payloadWithoutComparison, meta: fixedMeta });
+    expect(resultText(third)).toContain("全部板块校验通过");
+
+    expect(state.validationHistory.map((a) => a.outcome)).toEqual(["accepted", "rejected", "finalized"]);
+    expect(state.validationHistory[0].submitted).toEqual(["comparison"]);
+    expect(state.validationHistory[1].errors.join("\n")).toContain("kwhitley/itty-router");
+    expect(state.validationFailures).toBe(1);
+  });
+
+  it("records arguments that fail schema validation inside execute without counting a repair", async () => {
+    const repo = createBigFileRepo();
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {});
+    const payload = fullValidPayload();
+    await expect(
+      runTool(tools, "submit_report", { ...payload, gems: payload.gems.slice(0, 2) }),
+    ).rejects.toThrow();
+    expect(state.validationHistory).toHaveLength(1);
+    expect(state.validationHistory[0].outcome).toBe("invalid_arguments");
+    expect(state.validationHistory[0].errors.join("\n")).toContain("gems");
+    expect(state.validationFailures).toBe(0);
   });
 });

@@ -15,9 +15,10 @@ import type { AnalyzerConfig } from "./config.js";
 import {
   ALLOWED_TOOL_NAMES,
   createAnatomyTools,
+  recordSubmitAttempt,
   type ToolSuiteState,
 } from "./tools/index.js";
-import { MAX_CITED_LINES, type ValidationOptions } from "./validator.js";
+import type { ValidationOptions } from "./validator.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DEFAULT_SYSTEM_PROMPT_PATH = resolve(__dirname, "../prompts/system.md");
@@ -98,6 +99,7 @@ export async function createHardenedSession(
     validationExhausted: false,
     lastValidationErrors: [],
     validationWarnings: [],
+    validationHistory: [],
     usage: {
       inputTokens: 0,
       outputTokens: 0,
@@ -126,6 +128,24 @@ export async function createHardenedSession(
           sessionBox.current?.setActiveToolsByName(["submit_report"]);
         }
       }
+      return undefined;
+    });
+
+    // submit_report calls rejected by Pi's own argument validation never reach execute();
+    // they end without durationMs, so record them here to keep the history complete.
+    pi.on("tool_execution_end", (event) => {
+      if (event.toolName !== "submit_report" || !event.isError || event.durationMs !== undefined) {
+        return undefined;
+      }
+      const content = (event.result as { content?: Array<{ type?: string; text?: string }> })?.content;
+      const text = Array.isArray(content)
+        ? content.map((c) => c.text ?? "").join("\n")
+        : String(event.result ?? "");
+      recordSubmitAttempt(state, {
+        outcome: "invalid_arguments",
+        submitted: [],
+        errors: [text.slice(0, 800) || "submit_report arguments failed validation"],
+      });
       return undefined;
     });
 
@@ -186,9 +206,7 @@ export async function createHardenedSession(
 
   const rawPrompt =
     options.systemPrompt ?? readFileSync(DEFAULT_SYSTEM_PROMPT_PATH, "utf8");
-  const systemPrompt = rawPrompt
-    .replaceAll("{{MAX_TOOL_CALLS}}", String(config.maxToolCalls))
-    .replaceAll("{{MAX_CITED_LINES}}", String(MAX_CITED_LINES));
+  const systemPrompt = rawPrompt.replaceAll("{{MAX_TOOL_CALLS}}", String(config.maxToolCalls));
 
   const resourceLoader = new DefaultResourceLoader({
     cwd: emptyCwd,

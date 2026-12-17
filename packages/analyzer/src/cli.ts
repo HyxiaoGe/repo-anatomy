@@ -81,6 +81,7 @@ async function main(): Promise<void> {
       validationConfig: {
         allowedHosts,
         checkCompetitorsOnline: Boolean(prepared.ownerRepo),
+        ownerRepo: prepared.ownerRepo,
         githubToken: process.env.GITHUB_TOKEN?.trim() || undefined,
       },
     });
@@ -101,10 +102,29 @@ async function main(): Promise<void> {
         ].join("\n"),
       );
 
-      const { usage, draft, explorationCalls, validationFailures, validationWarnings } =
-        handle.state;
+      const {
+        usage,
+        draft,
+        explorationCalls,
+        validationFailures,
+        validationWarnings,
+        validationHistory,
+      } = handle.state;
       const warnings = [...prepared.warnings, ...validationWarnings];
       mkdirSync(outDir, { recursive: true });
+      // Full conversation (repo content, model output, tool results; no credentials) for diagnosing runs.
+      const messages = handle.session.messages as unknown as Array<{
+        role?: string;
+        stopReason?: string;
+        errorMessage?: string;
+      }>;
+      writeFileSync(join(outDir, "transcript.json"), JSON.stringify(messages, null, 2));
+      const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+      const endReason = {
+        stopReason: lastAssistant?.stopReason,
+        errorMessage: lastAssistant?.errorMessage,
+        messageCount: messages.length,
+      };
       const draftPath = join(outDir, "draft.json");
       const reportPath = join(outDir, "report.md");
 
@@ -120,6 +140,8 @@ async function main(): Promise<void> {
             validationFailures,
             usage,
             warnings,
+            validationHistory,
+            endReason,
             readRanges: handle.state.readRanges,
             draft,
           },
@@ -143,6 +165,14 @@ async function main(): Promise<void> {
       console.log(
         `[repo-anatomy] Usage: totalTokens=${usage.totalTokens} (in=${usage.inputTokens}, cacheRead=${usage.cacheReadTokens}, out=${usage.outputTokens}), estimatedCost=$${usage.totalCostUsd.toFixed(4)} (cap=$${config.maxCostUsd})`,
       );
+      for (const attempt of validationHistory) {
+        if (attempt.outcome !== "rejected" && attempt.outcome !== "invalid_arguments") continue;
+        const shown = attempt.errors.slice(0, 3).map((e) => `\n    - ${e.slice(0, 200)}`).join("");
+        const more = attempt.errors.length > 3 ? `\n    ... ${attempt.errors.length - 3} more in draft.json` : "";
+        console.warn(
+          `[repo-anatomy] submit_report attempt ${attempt.attempt} ${attempt.outcome} (${attempt.errors.length} errors):${shown}${more}`,
+        );
+      }
       for (const warning of validationWarnings) {
         console.warn(`[repo-anatomy] Warning: ${warning}`);
       }
@@ -167,6 +197,9 @@ async function main(): Promise<void> {
         );
         process.exitCode = 1;
       } else if (!draft.finalized) {
+        console.error(
+          `[repo-anatomy] Last model response: stopReason=${endReason.stopReason ?? "unknown"}${endReason.errorMessage ? `, error=${endReason.errorMessage.slice(0, 300)}` : ""} (${endReason.messageCount} messages, see transcript.json)`,
+        );
         console.error(
           `[repo-anatomy] Failed: report not finalized. Last errors: ${handle.state.lastValidationErrors.join("; ")}`,
         );

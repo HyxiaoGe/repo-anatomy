@@ -80,6 +80,23 @@ export function findMarkdownSafetyIssues(
   return issues;
 }
 
+/** Inline code values and link/image/definition URLs in a markdown document, in document order. */
+export function collectInlineCodeAndLinks(markdown: string): { inlineCode: string[]; urls: string[] } {
+  const inlineCode: string[] = [];
+  const urls: string[] = [];
+  walk(parseMarkdown(markdown) as unknown as MdNode, (node) => {
+    if (node.type === "inlineCode" && typeof node.value === "string") {
+      inlineCode.push(node.value.trim());
+    } else if (
+      (node.type === "link" || node.type === "image" || node.type === "definition") &&
+      typeof node.url === "string"
+    ) {
+      urls.push(node.url);
+    }
+  });
+  return { inlineCode, urls };
+}
+
 const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/g;
 
 /**

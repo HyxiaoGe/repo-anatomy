@@ -42,6 +42,16 @@ export interface UsageTracker {
   costExceeded: boolean;
 }
 
+/** One submit_report call, kept for draft.json so failed attempts can be diagnosed afterwards. */
+export interface SubmitAttempt {
+  attempt: number;
+  /** accepted: partial draft saved; finalized: report done; rejected: validator errors (counts toward
+   *  the repair limit); invalid_arguments: arguments failed schema validation before or inside execute. */
+  outcome: "accepted" | "finalized" | "rejected" | "invalid_arguments";
+  submitted: string[];
+  errors: string[];
+}
+
 export interface ToolSuiteState {
   readRanges: ReadRangeRecord[];
   draft: ReportDraft;
@@ -53,7 +63,33 @@ export interface ToolSuiteState {
   lastValidationErrors: string[];
   /** Non-blocking findings for human review (e.g. competitors GitHub could not confirm). */
   validationWarnings: string[];
+  validationHistory: SubmitAttempt[];
   usage: UsageTracker;
+}
+
+const SUBMIT_FIELDS = [
+  "meta",
+  "positioning",
+  "architecture",
+  "tour",
+  "gems",
+  "comparison",
+  "health",
+  "finalize",
+] as const;
+
+function submittedFields(raw: unknown): string[] {
+  if (!raw || typeof raw !== "object") return [];
+  const obj = raw as Record<string, unknown>;
+  return SUBMIT_FIELDS.filter((key) => obj[key] !== undefined && obj[key] !== false);
+}
+
+/** Records a submit_report call in the state's history. */
+export function recordSubmitAttempt(
+  state: ToolSuiteState,
+  entry: Omit<SubmitAttempt, "attempt">,
+): void {
+  state.validationHistory.push({ attempt: state.validationHistory.length + 1, ...entry });
 }
 
 function asPiParameters(schema: z.ZodType): ToolDefinition["parameters"] {
@@ -271,7 +307,19 @@ export function createAnatomyTools(
       "Submit or update report meta and sections (meta, positioning, architecture, tour, gems, comparison, health). Validates citations, Mermaid syntax, and output safety. Set finalize=true when complete.",
     parameters: asPiParameters(SubmitReportArgsSchema),
     async execute(_toolCallId, rawParams) {
-      const parsed = SubmitReportArgsSchema.parse(rawParams ?? {});
+      const parsedResult = SubmitReportArgsSchema.safeParse(rawParams ?? {});
+      if (!parsedResult.success) {
+        recordSubmitAttempt(state, {
+          outcome: "invalid_arguments",
+          submitted: submittedFields(rawParams),
+          errors: parsedResult.error.issues.map(
+            (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
+          ),
+        });
+        throw parsedResult.error;
+      }
+      const parsed = parsedResult.data;
+      const submitted = submittedFields(parsed);
 
       // Build candidate draft to check completeness without polluting accepted sections on failure
       const candidateDraft: ReportDraft = {
@@ -309,6 +357,11 @@ export function createAnatomyTools(
       if (errors.length > 0) {
         state.validationFailures += 1;
         state.lastValidationErrors = errors.map((e) => `[${e.section}] ${e.message}`);
+        recordSubmitAttempt(state, {
+          outcome: "rejected",
+          submitted,
+          errors: state.lastValidationErrors,
+        });
         const remainingRepairs = Math.max(
           0,
           state.maxRepairAttempts + 1 - state.validationFailures,
@@ -343,6 +396,7 @@ export function createAnatomyTools(
 
       if (parsed.finalize) {
         state.draft.finalized = true;
+        recordSubmitAttempt(state, { outcome: "finalized", submitted, errors: [] });
         return {
           content: [{ type: "text", text: "全部板块校验通过，报告已定稿。" }],
           details: { ok: true, finalized: true },
@@ -350,6 +404,7 @@ export function createAnatomyTools(
         };
       }
 
+      recordSubmitAttempt(state, { outcome: "accepted", submitted, errors: [] });
       return {
         content: [
           {

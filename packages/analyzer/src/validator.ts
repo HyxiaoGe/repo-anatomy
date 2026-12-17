@@ -9,6 +9,7 @@ import {
 import { JSDOM } from "jsdom";
 import {
   codeSpan,
+  collectInlineCodeAndLinks,
   findLinksInPlainText,
   findMarkdownSafetyIssues,
   isSafeRepoPath,
@@ -32,6 +33,8 @@ export interface CompetitorCheckResult {
 export interface ValidationOptions {
   repoRoot: string;
   readRanges: ReadRangeRecord[];
+  /** The analyzed repository ("owner/repo"), so self-references in comparison are not treated as competitors. */
+  ownerRepo?: string;
   allowedHosts?: string[];
   checkCompetitorsOnline?: boolean;
   githubToken?: string;
@@ -42,9 +45,6 @@ export interface ValidationOptions {
   /** Receives non-blocking findings (e.g. competitors that could not be confirmed). */
   onWarning?: (message: string) => void;
 }
-
-/** Longest line span a single evidence item or inline citation may cover. */
-export const MAX_CITED_LINES = 60;
 
 const CITATION_REGEX = /\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]/g;
 const MERMAID_BLOCK_REGEX = /```mermaid\r?\n([\s\S]*?)```/g;
@@ -120,6 +120,23 @@ function isLineRead(readRanges: ReadRangeRecord[], rel: string, line: number): b
   );
 }
 
+/**
+ * First line in [startLine, endLine] that repo_read never returned, or null when every line was read.
+ * This is the rule for all citations: a citation may be as long as the code that was actually read,
+ * so no separate length limit is needed (each repo_read returns at most 250 lines and costs budget).
+ */
+function firstUnreadLine(
+  readRanges: ReadRangeRecord[],
+  rel: string,
+  startLine: number,
+  endLine: number,
+): number | null {
+  for (let n = startLine; n <= endLine; n++) {
+    if (!isLineRead(readRanges, rel, n)) return n;
+  }
+  return null;
+}
+
 function validateEvidenceItem(
   section: string,
   ev: Evidence,
@@ -143,20 +160,10 @@ function validateEvidenceItem(
     return;
   }
 
-  const span = ev.endLine - ev.startLine + 1;
-  if (span > MAX_CITED_LINES) {
-    errors.push({
-      section,
-      message: `引用范围过长 (${ref} 共 ${span} 行，上限 ${MAX_CITED_LINES} 行)，请缩小到符号所在的那段代码`,
-    });
-    return;
-  }
-
-  const symbolLines: number[] = [];
-  for (let n = ev.startLine; n <= ev.endLine; n++) {
-    if (lines[n - 1].includes(ev.symbol)) symbolLines.push(n);
-  }
-  if (symbolLines.length === 0) {
+  const symbolFound = lines
+    .slice(ev.startLine - 1, ev.endLine)
+    .some((line) => line.includes(ev.symbol));
+  if (!symbolFound) {
     errors.push({
       section,
       message: `引用符号 "${ev.symbol}" 未出现在 ${ref}`,
@@ -164,10 +171,11 @@ function validateEvidenceItem(
     return;
   }
 
-  if (!symbolLines.some((n) => isLineRead(readRanges, resolved.rel, n))) {
+  const unread = firstUnreadLine(readRanges, resolved.rel, ev.startLine, ev.endLine);
+  if (unread !== null) {
     errors.push({
       section,
-      message: `未实际读取过引用范围 ${ref}：符号 "${ev.symbol}" 所在的第 ${symbolLines.join("、")} 行不在 repo_read 读过的范围内（必须先用 repo_read 读取）`,
+      message: `未实际读取过引用范围 ${ref}：第 ${unread} 行起没有用 repo_read 读过。引用范围内的每一行都必须读过，请先读取或缩小引用范围`,
     });
   }
 }
@@ -200,23 +208,11 @@ function validateInlineCitations(
       continue;
     }
 
-    const span = endLine - startLine + 1;
-    if (span > MAX_CITED_LINES) {
+    const unread = firstUnreadLine(readRanges, resolved.rel, startLine, endLine);
+    if (unread !== null) {
       errors.push({
         section,
-        message: `正文引用范围过长 (${citation} 共 ${span} 行，上限 ${MAX_CITED_LINES} 行)`,
-      });
-      continue;
-    }
-
-    const unread: number[] = [];
-    for (let n = startLine; n <= endLine; n++) {
-      if (!isLineRead(readRanges, resolved.rel, n)) unread.push(n);
-    }
-    if (unread.length > 0) {
-      errors.push({
-        section,
-        message: `正文引用 ${citation} 包含未用 repo_read 读过的行（第 ${unread[0]} 行起），正文引用必须完全落在已读范围内`,
+        message: `正文引用 ${citation} 包含未用 repo_read 读过的行（第 ${unread} 行起），引用范围内的每一行都必须读过`,
       });
     }
   }
@@ -275,6 +271,76 @@ function validatePlainText(
     errors.push({
       section,
       message: `${field} 是纯文本字段，不能包含网址或邮箱地址（渲染时会被自动转成链接）: ${urls.join(", ")}`,
+    });
+  }
+}
+
+// First path segments on github.com that are site pages, not repository owners.
+const GITHUB_RESERVED_OWNERS = new Set([
+  "about", "apps", "codespaces", "collections", "contact", "enterprise", "events", "explore",
+  "features", "issues", "login", "marketplace", "new", "notifications", "orgs", "pricing",
+  "pulls", "readme", "search", "security", "settings", "site", "sponsors", "topics",
+  "trending", "users",
+]);
+
+function repoFromGitHubUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.hostname.toLowerCase() !== "github.com") return null;
+  const [owner, repo] = parsed.pathname.split("/").filter(Boolean);
+  if (!owner || !repo || GITHUB_RESERVED_OWNERS.has(owner.toLowerCase())) return null;
+  const candidate = `${owner}/${repo.replace(/\.git$/i, "")}`;
+  return isValidOwnerRepo(candidate) ? candidate : null;
+}
+
+/** GitHub repositories a markdown text points to: `owner/repo` inline code and github.com/owner/repo links. */
+export function findRepoReferences(markdown: string): string[] {
+  const { inlineCode, urls } = collectInlineCodeAndLinks(markdown);
+  const refs = [
+    ...inlineCode.filter(isValidOwnerRepo),
+    ...urls.map(repoFromGitHubUrl).filter((r): r is string => r !== null),
+  ];
+  return [...new Map(refs.map((r) => [r.toLowerCase(), r])).values()];
+}
+
+function pathExistsInRepo(repoRoot: string, relPath: string): boolean {
+  try {
+    safeResolveInRepo(repoRoot, relPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Every repository the comparison section refers to must be listed in meta.competitors, where its
+ * existence is checked. Skips the analyzed repo itself, the project's own subpath exports
+ * (e.g. `hono/tiny` when analyzing honojs/hono) and values that are paths inside the repository.
+ */
+function validateComparisonRepoReferences(
+  section: string,
+  comparisonMarkdown: string,
+  competitors: string[],
+  options: ValidationOptions,
+  errors: ValidationErrorItem[],
+): void {
+  const listed = new Set(competitors.map((c) => c.toLowerCase()));
+  const own = options.ownerRepo?.toLowerCase();
+  const ownRepoName = own?.split("/")[1];
+
+  for (const ref of findRepoReferences(comparisonMarkdown)) {
+    const lower = ref.toLowerCase();
+    if (lower === own) continue;
+    if (ownRepoName && lower.split("/")[0] === ownRepoName) continue;
+    if (pathExistsInRepo(options.repoRoot, ref)) continue;
+    if (listed.has(lower)) continue;
+    errors.push({
+      section,
+      message: `comparison 中引用的仓库 ${ref} 不在 meta.competitors 里。如果它是竞品，请把它加进 meta.competitors（会校验仓库是否存在）；如果它不是 GitHub 仓库（比如 npm 包的子路径或文件路径），请改成普通文字，不要写成 owner/repo 代码格式`,
     });
   }
 }
@@ -433,6 +499,23 @@ export async function validateReportSubmission(
       validateInlineCitations(sec, gem.summary, options.repoRoot, options.readRanges, errors);
       validateOutputSafety(sec, gem.summary, allowedHosts, errors);
     }
+  }
+
+  // Cross-check comparison against meta.competitors whenever either changes, and again at finalize.
+  // `draft` already contains this submission merged over the accepted sections.
+  if (
+    draft.meta &&
+    draft.comparison &&
+    (submission.comparison || submission.meta || submission.finalize)
+  ) {
+    const section = submission.comparison ? "comparison" : submission.meta ? "meta" : "comparison";
+    validateComparisonRepoReferences(
+      section,
+      draft.comparison.markdown,
+      draft.meta.competitors,
+      options,
+      errors,
+    );
   }
 
   if (submission.finalize) {
