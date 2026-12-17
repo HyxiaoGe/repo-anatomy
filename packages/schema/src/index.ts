@@ -118,3 +118,40 @@ export interface ReportDraft {
   health?: MarkdownSection;
   finalized: boolean;
 }
+
+/** Content directory / URL slug for a repository: "owner/repo" -> "owner__repo". */
+export function ownerRepoToSlug(ownerRepo: string): string {
+  return ownerRepo.replace("/", "__");
+}
+
+/** Exactly https://github.com/<owner>/<repo>, nothing else (no other scheme, host, port or path). */
+function isGitHubRepoUrl(value: string): boolean {
+  const match = /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)$/.exec(value);
+  return match !== null && isValidOwnerRepo(match[1]);
+}
+
+/** meta.json of a published report. Only GitHub repositories can be published. */
+export const PublishedRepoMetaSchema = RepoMetaSchema.extend({
+  slug: z.string().min(3),
+  ownerRepo: z.string().refine(isValidOwnerRepo, "ownerRepo must be a GitHub owner/repo"),
+  repoUrl: z
+    .string()
+    .refine(isGitHubRepoUrl, "repoUrl must be https://github.com/<owner>/<repo>"),
+  commitSha: z.string().regex(/^[0-9a-f]{7,40}$/i),
+  generatedAt: z.string().min(10),
+  model: z.string().min(1),
+  promptVersion: z.string().min(1),
+  costUsd: z.number().nonnegative(),
+  hasMermaid: z.boolean().default(false),
+})
+  .refine((m) => m.slug === ownerRepoToSlug(m.ownerRepo), {
+    message: "slug must equal ownerRepo with '/' replaced by '__'",
+    path: ["slug"],
+  })
+  .refine((m) => m.repoUrl === `https://github.com/${m.ownerRepo}`, {
+    message: "repoUrl must point to ownerRepo",
+    path: ["repoUrl"],
+  });
+
+export type PublishedRepoMeta = z.infer<typeof PublishedRepoMetaSchema>;
+

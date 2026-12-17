@@ -12,7 +12,10 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "eslint .",
     "test": "pnpm -r test",
-    "anatomy": "pnpm --filter @repo-anatomy/analyzer anatomy"
+    "anatomy": "pnpm --filter @repo-anatomy/analyzer anatomy",
+    "publish-report": "pnpm --filter @repo-anatomy/publisher publish-report",
+    "site:dev": "pnpm --filter @repo-anatomy/site dev",
+    "site:build": "pnpm --filter @repo-anatomy/site build"
   },
   "devDependencies": {
     "@eslint/js": "^9.25.0",

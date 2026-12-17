@@ -1,0 +1,114 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { publishRunToContent } from "../src/publish.js";
+import { scanForSecrets } from "../src/secret-scanner.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop();
+    if (dir) rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeSampleRun(runDir: string, reportMd: string): void {
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(
+    join(runDir, "draft.json"),
+    JSON.stringify({
+      ownerRepo: "org/demo",
+      commitSha: "abcdef1234567890abcdef1234567890abcdef12",
+      model: "google/gemini-4-hydrogen",
+      promptVersion: "0.5.0",
+      usage: { totalCostUsd: 0.42 },
+      draft: {
+        finalized: true,
+        meta: {
+          title: "demo 源码导读",
+          oneLiner: "一个用于测试发布门禁的极简示例项目。",
+          primaryLanguage: "TypeScript",
+          domains: ["dev-tools"],
+          difficulty: "beginner",
+          coreEntrypoints: ["src/index.ts"],
+          competitors: [],
+          lang: "zh-CN",
+        },
+      },
+    }),
+  );
+  writeFileSync(join(runDir, "report.md"), reportMd);
+}
+
+describe("packages/publisher", () => {
+  it("quarantines reports containing leaked API keys or tokens", () => {
+    const runDir = makeTempDir("pub-secret-");
+    const contentRoot = makeTempDir("pub-content-");
+    writeSampleRun(
+      runDir,
+      "# Demo\n\nLeaked key: AIza" + "SyD1234567890abcdefghijklmnopqrstuvwx\n",
+    );
+
+    const res = publishRunToContent({ runDir, contentRoot });
+    expect(res.ok).toBe(false);
+    expect(res.quarantined).toBe(true);
+    expect(res.secretFindings?.length).toBeGreaterThan(0);
+    expect(existsSync(join(contentRoot, "repos", "org__demo"))).toBe(false);
+  });
+
+  it("rejects reports with raw HTML or disallowed external links", () => {
+    const runDir = makeTempDir("pub-safety-");
+    const contentRoot = makeTempDir("pub-content-");
+    writeSampleRun(
+      runDir,
+      "# Demo\n\n<script>alert(1)</script>\n\n[phish](https://evil.example.com)\n",
+    );
+
+    const res = publishRunToContent({ runDir, contentRoot });
+    expect(res.ok).toBe(false);
+    expect(res.safetyIssues?.length).toBe(2);
+  });
+
+  it("publishes clean finalized runs with validated meta.json and report.md", () => {
+    const runDir = makeTempDir("pub-ok-");
+    const contentRoot = makeTempDir("pub-content-");
+    const cleanMd = [
+      "# demo 源码导读",
+      "",
+      "```mermaid",
+      "flowchart TD",
+      '  A["Start"] --> B["End"]',
+      "```",
+      "",
+      "详见 [GitHub](https://github.com/org/demo)。",
+    ].join("\n");
+    writeSampleRun(runDir, cleanMd);
+
+    const res = publishRunToContent({ runDir, contentRoot });
+    expect(res.ok).toBe(true);
+    expect(res.meta?.slug).toBe("org__demo");
+    expect(res.meta?.hasMermaid).toBe(true);
+    expect(existsSync(join(contentRoot, "repos", "org__demo", "meta.json"))).toBe(true);
+    expect(readFileSync(join(contentRoot, "repos", "org__demo", "report.md"), "utf8")).toBe(
+      cleanMd,
+    );
+  });
+
+  it("detects GitHub PAT and private keys in scanForSecrets", () => {
+    const findings = scanForSecrets(
+      "token=gh" + "p_1234567890abcdefghij1234567890\n-----BEGIN RSA " + "PRIVATE KEY-----",
+    );
+    expect(findings.map((f) => f.rule)).toEqual([
+      "github-classic-token",
+      "private-key-block",
+    ]);
+  });
+});

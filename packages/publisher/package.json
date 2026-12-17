@@ -1,0 +1,28 @@
+{
+  "name": "@repo-anatomy/publisher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "anatomy-publish": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "test": "vitest run",
+    "publish-report": "tsx --conditions=development src/cli.ts"
+  },
+  "dependencies": {
+    "@repo-anatomy/schema": "workspace:*",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "unified": "^11.0.5",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/mdast": "^4.0.4",
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "vitest": "^3.1.2"
+  }
+}

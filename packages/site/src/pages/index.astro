@@ -1,0 +1,159 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import { loadAllRepos } from "../lib/content";
+
+const repos = await loadAllRepos();
+const languages = [...new Set(repos.map((r) => r.meta.primaryLanguage))].sort();
+const domains = [...new Set(repos.flatMap((r) => r.meta.domains))].sort();
+const diffLabel: Record<string, string> = {
+  beginner: "入门",
+  intermediate: "进阶",
+  advanced: "深入",
+};
+---
+
+<BaseLayout title="repo-anatomy — 热门开源项目源码导读">
+  <section class="hero">
+    <h1>热门开源项目源码导读</h1>
+    <p>
+      不靠翻译 README 凑数——每篇导读均由受代码约束的分析引擎精读真实源码生成，附带架构图、源码阅读路线、3
+      个工程亮点及可点击核对的 commit 源码链接。
+    </p>
+  </section>
+
+  <section class="controls" aria-label="筛选与搜索">
+    <input
+      id="search-input"
+      class="search-input"
+      type="search"
+      placeholder="搜索项目名或报告全文..."
+      autocomplete="off"
+    />
+
+    {languages.length > 0 && (
+      <div class="filter-row" data-filter-group="lang">
+        <span class="filter-label">语言</span>
+        <button type="button" class="filter-btn active" data-value="">全部</button>
+        {languages.map((lang) => (
+          <button type="button" class="filter-btn" data-value={lang}>{lang}</button>
+        ))}
+      </div>
+    )}
+
+    {domains.length > 0 && (
+      <div class="filter-row" data-filter-group="domain">
+        <span class="filter-label">领域</span>
+        <button type="button" class="filter-btn active" data-value="">全部</button>
+        {domains.map((dom) => (
+          <button type="button" class="filter-btn" data-value={dom}>{dom}</button>
+        ))}
+      </div>
+    )}
+  </section>
+
+  {repos.length === 0 ? (
+    <p>暂无已发布的导读报告。请先运行 <code>pnpm anatomy analyze</code> 并通过 publisher 发布。</p>
+  ) : (
+    <section id="repo-grid" class="repo-grid">
+      {repos.map(({ meta }) => (
+        <article
+          class="repo-card"
+          data-href={`/repos/${meta.slug}/`}
+          data-lang={meta.primaryLanguage}
+          data-domains={meta.domains.join(",")}
+          data-search={`${meta.title} ${meta.oneLiner} ${meta.ownerRepo ?? ""} ${meta.primaryLanguage} ${meta.domains.join(" ")}`.toLowerCase()}
+        >
+          <h2 class="repo-card-title">
+            <a href={`/repos/${meta.slug}/`}>{meta.title}</a>
+          </h2>
+          <p class="repo-card-desc">{meta.oneLiner}</p>
+          <div class="repo-card-meta">
+            <span class="pill pill-lang">{meta.primaryLanguage}</span>
+            <span class={`pill pill-diff-${meta.difficulty}`}>
+              {diffLabel[meta.difficulty] ?? meta.difficulty}
+            </span>
+            {meta.domains.map((d) => <span class="pill">{d}</span>)}
+          </div>
+          <div class="repo-card-foot">
+            <span>{meta.ownerRepo ?? meta.slug}</span>
+            <span>{meta.generatedAt} · {meta.commitSha.slice(0, 7)}</span>
+          </div>
+        </article>
+      ))}
+    </section>
+  )}
+
+  <script>
+    interface PagefindApi {
+      init?: () => Promise<void>;
+      search: (query: string) => Promise<{ results: Array<{ data: () => Promise<{ url: string }> }> } | null>;
+    }
+
+    const state = { lang: "", domain: "", query: "" };
+    const cards = Array.from(document.querySelectorAll<HTMLElement>(".repo-card"));
+    const searchInput = document.getElementById("search-input") as HTMLInputElement | null;
+
+    // Report URLs that Pagefind's full-text index matched for the current query (null: not available).
+    let fullTextMatches: Set<string> | null = null;
+    let pagefind: Promise<PagefindApi | null> | null = null;
+    let searchSeq = 0;
+
+    function loadPagefind(): Promise<PagefindApi | null> {
+      // The index exists only after `astro build && pagefind`; `astro dev` falls back to metadata search.
+      const bundlePath = "/pagefind/pagefind.js";
+      pagefind ??= import(/* @vite-ignore */ bundlePath)
+        .then(async (mod: PagefindApi) => {
+          await mod.init?.();
+          return mod;
+        })
+        .catch(() => null);
+      return pagefind;
+    }
+
+    function normalizeUrl(url: string): string {
+      const path = url.replace(/index\.html$/, "").replace(/\.html$/, "/");
+      return path.endsWith("/") ? path : `${path}/`;
+    }
+
+    async function runFullTextSearch(query: string) {
+      const seq = ++searchSeq;
+      const api = query.trim() ? await loadPagefind() : null;
+      const found = api ? await api.search(query) : null;
+      const urls = found ? await Promise.all(found.results.map((r) => r.data().then((d) => normalizeUrl(d.url)))) : null;
+      if (seq !== searchSeq) return; // a newer query is in flight
+      fullTextMatches = urls ? new Set(urls) : null;
+      applyFilters();
+    }
+
+    function applyFilters() {
+      const q = state.query.trim().toLowerCase();
+      for (const card of cards) {
+        const matchLang = !state.lang || card.dataset.lang === state.lang;
+        const cardDomains = (card.dataset.domains ?? "").split(",");
+        const matchDomain = !state.domain || cardDomains.includes(state.domain);
+        const matchMeta = (card.dataset.search ?? "").includes(q);
+        const matchFullText = fullTextMatches?.has(card.dataset.href ?? "") ?? false;
+        const matchQuery = !q || matchMeta || matchFullText;
+        card.style.display = matchLang && matchDomain && matchQuery ? "" : "none";
+      }
+    }
+
+    document.querySelectorAll<HTMLElement>("[data-filter-group]").forEach((group) => {
+      const key = group.dataset.filterGroup as "lang" | "domain";
+      group.querySelectorAll<HTMLButtonElement>(".filter-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          group.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state[key] = btn.dataset.value ?? "";
+          applyFilters();
+        });
+      });
+    });
+
+    searchInput?.addEventListener("input", () => {
+      state.query = searchInput.value;
+      applyFilters();
+      void runFullTextSearch(state.query);
+    });
+  </script>
+</BaseLayout>

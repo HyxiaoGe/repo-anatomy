@@ -1,0 +1,78 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import { loadAllRepos, type LoadedRepoEntry } from "../../lib/content";
+
+export async function getStaticPaths() {
+  const repos = await loadAllRepos();
+  return repos.map((entry) => ({
+    params: { slug: entry.meta.slug },
+    props: { entry },
+  }));
+}
+
+interface Props {
+  entry: LoadedRepoEntry;
+}
+
+const { entry } = Astro.props;
+const { meta, html } = entry;
+const diffLabel: Record<string, string> = {
+  beginner: "入门",
+  intermediate: "进阶",
+  advanced: "深入",
+};
+---
+
+<BaseLayout title={`${meta.title} — repo-anatomy`} description={meta.oneLiner}>
+  <div class="article-wrap">
+    <a href="/" class="back-link">← 返回全部导读</a>
+
+    <section class="meta-banner">
+      <div class="meta-banner-row">
+        <span class="pill pill-lang">{meta.primaryLanguage}</span>
+        <span class={`pill pill-diff-${meta.difficulty}`}>
+          {diffLabel[meta.difficulty] ?? meta.difficulty}
+        </span>
+        {meta.domains.map((d) => <span class="pill">{d}</span>)}
+        {meta.repoUrl && (
+          <a href={meta.repoUrl} target="_blank" rel="noopener noreferrer" style="margin-left:auto;font-size:0.85rem;">
+            GitHub 仓库 ↗
+          </a>
+        )}
+      </div>
+      <div class="meta-provenance">
+        由 {meta.model} 基于 commit {meta.commitSha.slice(0, 7)} 生成于 {meta.generatedAt}
+      </div>
+    </section>
+
+    <article class="prose" data-pagefind-body set:html={html} />
+  </div>
+
+  {meta.hasMermaid && (
+    <script>
+      import mermaid from "mermaid";
+
+      mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        theme: "neutral",
+      });
+
+      const codeBlocks = document.querySelectorAll("pre > code.language-mermaid");
+      codeBlocks.forEach((codeEl, idx) => {
+        const pre = codeEl.parentElement;
+        if (!pre) return;
+        const container = document.createElement("div");
+        container.className = "mermaid-box";
+        const diagram = document.createElement("div");
+        diagram.className = "mermaid";
+        diagram.id = `mermaid-diagram-${idx}`;
+        diagram.textContent = codeEl.textContent ?? "";
+        container.appendChild(diagram);
+        pre.replaceWith(container);
+      });
+
+      void mermaid.run({ querySelector: ".mermaid" });
+    </script>
+  )}
+</BaseLayout>

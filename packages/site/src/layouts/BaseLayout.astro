@@ -1,0 +1,45 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const { title, description = "热门开源项目源码导读 — 引用可核对的深度源码解剖图鉴" } = Astro.props;
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="alternate" type="application/rss+xml" title="repo-anatomy RSS" href="/rss.xml" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container header-inner">
+        <a href="/" class="brand">
+          <span class="brand-name">repo-anatomy</span>
+          <span class="brand-sub">热门开源项目源码导读</span>
+        </a>
+        <nav class="header-nav">
+          <a href="/">全部导读</a>
+          <a href="/rss.xml">RSS</a>
+          <a href="/llms.txt">llms.txt</a>
+        </nav>
+      </div>
+    </header>
+    <main class="container">
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <div class="container footer-inner">
+        <span>repo-anatomy · 热门开源项目源码导读</span>
+        <span>每条源码引用均可追溯至对应 commit</span>
+      </div>
+    </footer>
+  </body>
+</html>

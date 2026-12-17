@@ -133,6 +133,7 @@ async function main(): Promise<void> {
         JSON.stringify(
           {
             ownerRepo: prepared.ownerRepo,
+            allowedHosts,
             commitSha: prepared.commitSha,
             model: `${config.provider}/${config.modelId}`,
             promptVersion: handle.promptVersion,

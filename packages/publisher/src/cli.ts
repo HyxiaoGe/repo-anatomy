@@ -1,0 +1,77 @@
+#!/usr/bin/env node
+import { join, resolve } from "node:path";
+import { gitTopLevel, invocationDir } from "./paths.js";
+import { publishRunToContent } from "./publish.js";
+
+function optionValue(args: string[], name: string): string | undefined {
+  const idx = args.indexOf(name);
+  return idx !== -1 ? args[idx + 1] : undefined;
+}
+
+function main(): void {
+  const args = process.argv.slice(2);
+  const runDirArg = args[0];
+
+  if (!runDirArg || runDirArg === "--help" || runDirArg === "-h") {
+    console.log(
+      [
+        "repo-anatomy publisher CLI",
+        "",
+        "Usage:",
+        "  anatomy-publish <run-dir> [--content <content-root>] [--allow-host <host>]...",
+        "                  [--create-pr [--remote origin] [--base main]]",
+        "",
+        "Without --create-pr the report is written to <repo>/content/repos/<owner>__<repo>/ for local preview.",
+        "With --create-pr it is committed on a new branch from <remote>/<base> in a temporary worktree,",
+        "pushed, and opened as a pull request; your current checkout is not modified.",
+      ].join("\n"),
+    );
+    return;
+  }
+
+  const cwd = invocationDir();
+  const repoRoot = gitTopLevel(cwd);
+  const runDir = resolve(cwd, runDirArg);
+  const contentArg = optionValue(args, "--content");
+  const contentRoot = contentArg ? resolve(cwd, contentArg) : join(repoRoot ?? cwd, "content");
+
+  const extraAllowedHosts: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--allow-host" && args[i + 1]) extraAllowedHosts.push(args[i + 1]);
+  }
+
+  const createPr = args.includes("--create-pr");
+  if (createPr && !repoRoot) {
+    console.error("[publisher] Failed: --create-pr must be run inside the git repository that holds content/");
+    process.exitCode = 1;
+    return;
+  }
+
+  const result = publishRunToContent({
+    runDir,
+    contentRoot,
+    extraAllowedHosts,
+    createPr,
+    repoRoot,
+    remote: optionValue(args, "--remote"),
+    baseBranch: optionValue(args, "--base"),
+  });
+
+  if (!result.ok) {
+    console.error(`[publisher] Failed: ${result.error}`);
+    if (result.secretFindings?.length) {
+      console.error("  Secret findings (redacted):", JSON.stringify(result.secretFindings, null, 2));
+    }
+    if (result.safetyIssues?.length) {
+      console.error("  Safety issues:\n  -", result.safetyIssues.join("\n  - "));
+    }
+    if (result.branch) console.error(`  Branch: ${result.branch}`);
+    process.exitCode = 1;
+    return;
+  }
+
+  if (result.publishedDir) console.log(`[publisher] Published to: ${result.publishedDir}`);
+  if (result.prUrl) console.log(`[publisher] PR created:   ${result.prUrl} (branch ${result.branch})`);
+}
+
+main();
