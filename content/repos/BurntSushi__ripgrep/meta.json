@@ -1,0 +1,35 @@
+{
+  "title": "ripgrep (rg) 源码架构导读",
+  "oneLiner": "面向行的递归正则表达式搜索工具，默认并行遍历并尊重 gitignore 规则，兼顾完整 Unicode 支持与极致检索性能。",
+  "primaryLanguage": "Rust",
+  "domains": [
+    "cli",
+    "text-search",
+    "regex",
+    "systems-programming"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "crates/core/main.rs",
+    "crates/core/search.rs",
+    "crates/matcher/src/lib.rs",
+    "crates/searcher/src/searcher/mod.rs",
+    "crates/searcher/src/searcher/core.rs"
+  ],
+  "competitors": [
+    "ggreer/the_silver_searcher",
+    "Genivia/ugrep",
+    "beyondgrep/ack3",
+    "p-ranav/hypergrep"
+  ],
+  "lang": "zh-CN",
+  "slug": "BurntSushi__ripgrep",
+  "ownerRepo": "BurntSushi/ripgrep",
+  "repoUrl": "https://github.com/BurntSushi/ripgrep",
+  "commitSha": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+  "generatedAt": "2026-12-17",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.4.0",
+  "costUsd": 0.1833,
+  "hasMermaid": true
+}

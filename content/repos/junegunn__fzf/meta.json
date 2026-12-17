@@ -1,0 +1,38 @@
+{
+  "title": "fzf：高性能命令行模糊查找器与交互式终端工具集",
+  "oneLiner": "基于 Go 构建的通用命令行模糊查找器，通过流式分块、多核并发匹配与改进 Smith-Waterman 算法实现百万级数据的毫秒级交互过滤。",
+  "primaryLanguage": "Go",
+  "domains": [
+    "CLI",
+    "Fuzzy Search",
+    "Terminal UI",
+    "Developer Tools"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "main.go",
+    "src/core.go",
+    "src/reader.go",
+    "src/chunklist.go",
+    "src/matcher.go",
+    "src/merger.go",
+    "src/algo/algo.go",
+    "src/tui/tui.go"
+  ],
+  "competitors": [
+    "lotabout/skim",
+    "BurntSushi/ripgrep",
+    "sharkdp/fd",
+    "peco/peco"
+  ],
+  "lang": "zh-CN",
+  "slug": "junegunn__fzf",
+  "ownerRepo": "junegunn/fzf",
+  "repoUrl": "https://github.com/junegunn/fzf",
+  "commitSha": "d6d20a38bdd8df3befc8a24fcdbf45b7b60083dd",
+  "generatedAt": "2026-12-17",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.4.0",
+  "costUsd": 0.161,
+  "hasMermaid": true
+}

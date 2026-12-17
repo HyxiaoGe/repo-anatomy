@@ -1,0 +1,37 @@
+{
+  "title": "honojs/hono 源码深度导读",
+  "oneLiner": "基于 Web Standards 构建的超快、零依赖、多运行时 TypeScript Web 框架",
+  "primaryLanguage": "TypeScript",
+  "domains": [
+    "Web Framework",
+    "Edge Computing",
+    "Web Standards",
+    "TypeScript"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "src/index.ts",
+    "src/hono.ts",
+    "src/hono-base.ts",
+    "src/compose.ts",
+    "src/context.ts",
+    "src/router.ts",
+    "src/router/smart-router/router.ts"
+  ],
+  "competitors": [
+    "expressjs/express",
+    "fastify/fastify",
+    "koajs/koa",
+    "elysiajs/elysia"
+  ],
+  "lang": "zh-CN",
+  "slug": "honojs__hono",
+  "ownerRepo": "honojs/hono",
+  "repoUrl": "https://github.com/honojs/hono",
+  "commitSha": "aa9467bcdbb4fc82e2b94c12d6d7cf2692c432d6",
+  "generatedAt": "2026-12-17",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.5.0",
+  "costUsd": 0.1096,
+  "hasMermaid": true
+}
