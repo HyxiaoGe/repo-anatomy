@@ -248,6 +248,8 @@ describe("--create-pr works in an isolated worktree", () => {
     expect(existsSync(join(dev, "content"))).toBe(false);
     expect(git(dev, ["worktree", "list"]).split("\n")).toHaveLength(1);
     expect(readFileSync(join(dev, "code.ts"), "utf8")).toContain("unpushed");
+    // The pushed branch lives on the remote only; no local content/* branch piles up.
+    expect(git(dev, ["branch", "--list", "content/*"])).toBe("");
   });
 
   it("cleans up the worktree and the unpushed branch when it fails before pushing", () => {

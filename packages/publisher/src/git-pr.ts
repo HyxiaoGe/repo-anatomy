@@ -74,7 +74,6 @@ export function createContentPr(options: ContentPrOptions): ContentPrResult {
 
   const tempParent = mkdtempSync(join(tmpdir(), "anatomy-pr-"));
   const worktree = join(tempParent, "worktree");
-  let pushed = false;
 
   try {
     const added = git(repoRoot, ["worktree", "add", "-b", branch, worktree, `${remote}/${baseBranch}`]);
@@ -99,7 +98,6 @@ export function createContentPr(options: ContentPrOptions): ContentPrResult {
 
     const push = git(worktree, ["push", "-u", remote, branch]);
     if (push.status !== 0) return { ok: false, branch, error: `git push failed: ${push.stderr.trim()}` };
-    pushed = true;
 
     const pr = (options.prCreator ?? ghPrCreate)({
       cwd: worktree,
@@ -113,7 +111,8 @@ export function createContentPr(options: ContentPrOptions): ContentPrResult {
   } finally {
     git(repoRoot, ["worktree", "remove", "--force", worktree]);
     rmSync(tempParent, { recursive: true, force: true });
-    // A branch that never reached the remote is ours alone; drop it so a retry starts clean.
-    if (!pushed) git(repoRoot, ["branch", "-D", branch]);
+    // The branch only existed for the worktree. Once pushed, the remote copy backs the pull request;
+    // if it never got there, dropping it lets a retry start clean. Either way, no local branch is left.
+    git(repoRoot, ["branch", "-D", branch]);
   }
 }
