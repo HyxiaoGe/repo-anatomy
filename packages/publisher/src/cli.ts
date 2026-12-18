@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { join, resolve } from "node:path";
+import { checkPublishedContent } from "./check-content.js";
 import { gitTopLevel, invocationDir } from "./paths.js";
 import { publishRunToContent } from "./publish.js";
 
@@ -8,11 +9,19 @@ function optionValue(args: string[], name: string): string | undefined {
   return idx !== -1 ? args[idx + 1] : undefined;
 }
 
+function collectAllowedHosts(args: string[]): string[] {
+  const hosts: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--allow-host" && args[i + 1]) hosts.push(args[i + 1]);
+  }
+  return hosts;
+}
+
 function main(): void {
   const args = process.argv.slice(2);
-  const runDirArg = args[0];
+  const firstArg = args[0];
 
-  if (!runDirArg || runDirArg === "--help" || runDirArg === "-h") {
+  if (!firstArg || firstArg === "--help" || firstArg === "-h") {
     console.log(
       [
         "repo-anatomy publisher CLI",
@@ -20,10 +29,12 @@ function main(): void {
         "Usage:",
         "  anatomy-publish <run-dir> [--content <content-root>] [--allow-host <host>]...",
         "                  [--create-pr [--remote origin] [--base main]]",
+        "  anatomy-publish --check [--content <content-root>] [--allow-host <host>]...",
         "",
         "Without --create-pr the report is written to <repo>/content/repos/<owner>__<repo>/ for local preview.",
         "With --create-pr it is committed on a new branch from <remote>/<base> in a temporary worktree,",
         "pushed, and opened as a pull request; your current checkout is not modified.",
+        "With --check every published report under <content-root>/repos/ is re-checked for secrets, safety, and schema.",
       ].join("\n"),
     );
     return;
@@ -31,14 +42,33 @@ function main(): void {
 
   const cwd = invocationDir();
   const repoRoot = gitTopLevel(cwd);
-  const runDir = resolve(cwd, runDirArg);
   const contentArg = optionValue(args, "--content");
   const contentRoot = contentArg ? resolve(cwd, contentArg) : join(repoRoot ?? cwd, "content");
+  const extraAllowedHosts = collectAllowedHosts(args);
 
-  const extraAllowedHosts: string[] = [];
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--allow-host" && args[i + 1]) extraAllowedHosts.push(args[i + 1]);
+  if (args.includes("--check")) {
+    const audit = checkPublishedContent(contentRoot, extraAllowedHosts);
+    if (!audit.ok) {
+      console.error(
+        `[publisher] Content check failed (${audit.issues.length} issue(s) across ${audit.checkedRepos} repo(s)):`,
+      );
+      for (const issue of audit.issues) {
+        console.error(`  [${issue.slug}] (${issue.kind}) ${issue.message}`);
+        if (issue.secretFindings?.length) {
+          console.error(`    Secrets: ${JSON.stringify(issue.secretFindings)}`);
+        }
+        if (issue.safetyIssues?.length) {
+          console.error(`    Safety:\n      - ${issue.safetyIssues.join("\n      - ")}`);
+        }
+      }
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`[publisher] Content check passed (${audit.checkedRepos} repo(s) verified).`);
+    return;
   }
+
+  const runDir = resolve(cwd, firstArg);
 
   const createPr = args.includes("--create-pr");
   if (createPr && !repoRoot) {
