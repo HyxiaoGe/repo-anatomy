@@ -1,27 +1,168 @@
 ---
+import { repoOwnerPath, repoPath } from "@repo-anatomy/schema";
 import BaseLayout from "../layouts/BaseLayout.astro";
+import { loadAllRepos } from "../lib/content";
+
+const repos = await loadAllRepos();
+
+const repoDirectory: {
+  repos: Record<string, { path: string; ownerRepo: string }>;
+  owners: Record<string, { path: string; owner: string }>;
+  slugs: Record<string, string>;
+} = {
+  repos: {},
+  owners: {},
+  slugs: {},
+};
+
+for (const { meta } of repos) {
+  const canonicalPath = repoPath(meta.ownerRepo);
+  const ownerDisplay = meta.ownerRepo.split("/")[0];
+  repoDirectory.repos[meta.ownerRepo.toLowerCase()] = {
+    path: canonicalPath,
+    ownerRepo: meta.ownerRepo,
+  };
+  repoDirectory.owners[ownerDisplay.toLowerCase()] ??= {
+    path: repoOwnerPath(meta.ownerRepo),
+    owner: ownerDisplay,
+  };
+  repoDirectory.slugs[meta.slug.toLowerCase()] = canonicalPath;
+}
+
+const serializedDirectory = JSON.stringify(repoDirectory).replace(/</g, "\\u003c");
 ---
 
 <BaseLayout title="404 — repo-anatomy">
-  <section class="notfound">
+  <script id="repo-directory" type="application/json" is:inline set:html={serializedDirectory} />
+
+  <section id="notfound-box" class="notfound" hidden>
     <div class="term">
       <div class="term-bar"><i></i><i></i><i></i><span>zsh</span></div>
-      <pre><span class="prompt">$</span> open <span id="missing-path">这个页面</span>
+      <pre id="notfound-generic"><span class="prompt">$</span> open <span id="missing-path">这个页面</span>
 <span class="err">error: 找不到这个页面（404），它可能已被移动或从未存在。</span>
 <span class="prompt">$</span> cd ~/repos   <span class="dim"># 回到全部导读</span></pre>
+      <pre id="notfound-unindexed" hidden><span class="prompt">$</span> anatomy status <span id="unindexed-repo"></span>
+<span class="warn">notice: 本站暂未收录该 GitHub 仓库的导读报告。</span>
+<span class="dim"># 后续将在此开放仓库点单申请；你可以先浏览本站已收录的项目，或前往 GitHub 查看原仓库。</span></pre>
     </div>
-    <a class="btn" href="/">← 返回全部导读</a>
+    <div class="notfound-actions">
+      <a class="btn" href="/">← 浏览全部已收录导读</a>
+      <a
+        id="unindexed-github-link"
+        class="repo-link"
+        href="https://github.com"
+        target="_blank"
+        rel="noopener noreferrer"
+        hidden
+      >
+        前往 GitHub 查看原仓库 ↗
+      </a>
+    </div>
   </section>
 
-  <script>
-    // Show the requested path; textContent keeps it inert.
-    const el = document.getElementById("missing-path");
-    if (el) {
+  <script is:inline>
+    (() => {
+      const rawJson = document.getElementById("repo-directory")?.textContent;
+      let dir = { repos: {}, owners: {}, slugs: {} };
       try {
-        el.textContent = decodeURIComponent(window.location.pathname);
+        if (rawJson) dir = JSON.parse(rawJson);
       } catch {
-        el.textContent = window.location.pathname; // malformed %-escapes
+        // fall through to generic 404
       }
-    }
+
+      let pathname = window.location.pathname;
+      try {
+        pathname = decodeURIComponent(pathname);
+      } catch {
+        // malformed %-escapes
+      }
+      const suffix = window.location.search + window.location.hash;
+      const segs = pathname.split("/").filter(Boolean);
+
+      const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+      const REPO_RE = /^[A-Za-z0-9._-]{1,100}$/;
+      const ASSET_EXT_RE = /\.(?:html?|xml|txt|json|m?js|css|map|svg|png|jpe?g|webp|gif|ico|woff2?)$/i;
+      const RESERVED_ROOTS = new Set(["repos", "_astro", "pagefind", "api", "assets"]);
+
+      const isPlausibleRepo = (owner, repo) =>
+        OWNER_RE.test(owner) &&
+        REPO_RE.test(repo) &&
+        repo !== "." &&
+        repo !== ".." &&
+        !ASSET_EXT_RE.test(repo);
+
+      // 1) /repos or /repos/ -> /
+      if (segs.length === 1 && segs[0].toLowerCase() === "repos") {
+        window.location.replace("/" + suffix);
+        return;
+      }
+
+      // 2) /repos/<slug> or /repos/<Owner>
+      if (segs.length === 2 && segs[0].toLowerCase() === "repos") {
+        const secondLower = segs[1].toLowerCase();
+        if (dir.slugs[secondLower]) {
+          window.location.replace(dir.slugs[secondLower] + suffix);
+          return;
+        }
+        if (dir.owners[secondLower]) {
+          window.location.replace(dir.owners[secondLower].path + suffix);
+          return;
+        }
+      }
+
+      // 3) /repos/<Owner>/<Repo> (mixed-case redirect or unindexed repo notice)
+      let unindexedCandidate = null;
+      if (segs.length === 3 && segs[0].toLowerCase() === "repos") {
+        const key = `${segs[1]}/${segs[2]}`.toLowerCase();
+        if (dir.repos[key]) {
+          window.location.replace(dir.repos[key].path + suffix);
+          return;
+        }
+        if (isPlausibleRepo(segs[1], segs[2])) {
+          unindexedCandidate = `${segs[1]}/${segs[2]}`;
+        }
+      }
+
+      // 4) /<owner>/<repo> (GitHub domain-swap shortcut!)
+      if (segs.length === 2 && !RESERVED_ROOTS.has(segs[0].toLowerCase())) {
+        const key = `${segs[0]}/${segs[1]}`.toLowerCase();
+        if (dir.repos[key]) {
+          window.location.replace(dir.repos[key].path + suffix);
+          return;
+        }
+        if (isPlausibleRepo(segs[0], segs[1])) {
+          unindexedCandidate = `${segs[0]}/${segs[1]}`;
+        }
+      }
+
+      // 5) /<owner> shortcut when owner is indexed on site
+      if (segs.length === 1 && !RESERVED_ROOTS.has(segs[0].toLowerCase())) {
+        const ownerEntry = dir.owners[segs[0].toLowerCase()];
+        if (ownerEntry) {
+          window.location.replace(ownerEntry.path + suffix);
+          return;
+        }
+      }
+
+      // Not redirecting: reveal 404 or "unindexed repository" card
+      const box = document.getElementById("notfound-box");
+      if (unindexedCandidate) {
+        const genericPre = document.getElementById("notfound-generic");
+        const unindexedPre = document.getElementById("notfound-unindexed");
+        const repoEl = document.getElementById("unindexed-repo");
+        const ghLink = document.getElementById("unindexed-github-link");
+        if (genericPre) genericPre.hidden = true;
+        if (unindexedPre) unindexedPre.hidden = false;
+        if (repoEl) repoEl.textContent = unindexedCandidate;
+        if (ghLink) {
+          ghLink.setAttribute("href", `https://github.com/${unindexedCandidate}`);
+          ghLink.hidden = false;
+        }
+      } else {
+        const missingEl = document.getElementById("missing-path");
+        if (missingEl) missingEl.textContent = pathname;
+      }
+      if (box) box.hidden = false;
+    })();
   </script>
 </BaseLayout>

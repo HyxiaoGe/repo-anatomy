@@ -1,3 +1,4 @@
+import { repoPath } from "@repo-anatomy/schema";
 import type { APIRoute } from "astro";
 import { loadAllRepos } from "../lib/content";
 
@@ -18,7 +19,7 @@ export const GET: APIRoute = async ({ site }) => {
 
   for (const { meta } of repos) {
     lines.push(
-      `- [${meta.ownerRepo} 源码导读](${baseUrl}/repos/${meta.slug}/): ${meta.oneLiner} (${meta.primaryLanguage}, commit ${meta.commitSha.slice(0, 7)})`,
+      `- [${meta.ownerRepo} 源码导读](${baseUrl}${repoPath(meta.ownerRepo)}): ${meta.oneLiner} (${meta.primaryLanguage}, commit ${meta.commitSha.slice(0, 7)})`,
     );
   }
 

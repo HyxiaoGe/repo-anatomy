@@ -1,3 +1,4 @@
+import { repoPath } from "@repo-anatomy/schema";
 import type { APIRoute } from "astro";
 import { loadAllRepos } from "../lib/content";
 
@@ -18,7 +19,7 @@ export const GET: APIRoute = async ({ site }) => {
 
   const items = repos
     .map(({ meta }) => {
-      const link = `${baseUrl}/repos/${meta.slug}/`;
+      const link = `${baseUrl}${repoPath(meta.ownerRepo)}`;
       return [
         "    <item>",
         `      <title>${escapeXml(`${meta.ownerRepo} 源码导读`)}</title>`,

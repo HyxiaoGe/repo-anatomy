@@ -227,9 +227,40 @@ export interface ReportDraft {
   finalized: boolean;
 }
 
-/** Content directory / URL slug for a repository: "owner/repo" -> "owner__repo". */
+/** Content filesystem directory name for a repository: "owner/repo" -> "owner__repo". For site URLs use repoPath(). */
 export function ownerRepoToSlug(ownerRepo: string): string {
   return ownerRepo.replace("/", "__");
+}
+
+/** Canonical lowercase route parameters for a GitHub "owner/repo". */
+export function repoRouteParams(ownerRepo: string): { owner: string; repo: string } {
+  if (!isValidOwnerRepo(ownerRepo)) {
+    throw new Error(`Invalid GitHub owner/repo: ${ownerRepo}`);
+  }
+  const [owner, repo] = ownerRepo.split("/");
+  return { owner: owner.toLowerCase(), repo: repo.toLowerCase() };
+}
+
+/** Canonical lowercase URL path for a repository report page: "/repos/<owner>/<repo>/". */
+export function repoPath(ownerRepo: string): string {
+  const { owner, repo } = repoRouteParams(ownerRepo);
+  return `/repos/${owner}/${repo}/`;
+}
+
+/** Canonical lowercase URL path for an owner's indexed repositories page: "/repos/<owner>/". */
+export function repoOwnerPath(ownerOrOwnerRepo: string): string {
+  const owner = ownerOrOwnerRepo.includes("/")
+    ? repoRouteParams(ownerOrOwnerRepo).owner
+    : ownerOrOwnerRepo.trim().toLowerCase();
+  if (!GITHUB_OWNER_REGEX.test(owner)) {
+    throw new Error(`Invalid GitHub owner: ${ownerOrOwnerRepo}`);
+  }
+  return `/repos/${owner}/`;
+}
+
+/** Homepage URL pre-filtered to a domain category tag: "/?domain=<id>". */
+export function domainFilterPath(domain: DomainTag): string {
+  return `/?domain=${encodeURIComponent(domain)}`;
 }
 
 /** Exactly https://github.com/<owner>/<repo>, nothing else (no other scheme, host, port or path). */

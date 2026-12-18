@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import {
+  domainFilterPath,
+  repoOwnerPath,
+  repoPath,
+  repoRouteParams,
+} from "@repo-anatomy/schema";
 import { renderSafeMarkdown } from "../src/lib/content.ts";
 
 const SAMPLE_DUAL_LAYER_MD = [
@@ -194,10 +200,7 @@ describe("site renderSafeMarkdown dual-layer & legacy support", () => {
     const rendered = await renderSafeMarkdown(md, {
       ownRepo: "deepseek-ai/DeepSeek-V3",
       competitors: ["sgl-project/sglang", "BurntSushi/ripgrep"],
-      publishedSlugs: new Map([
-        ["deepseek-ai/deepseek-v3", "deepseek-ai__DeepSeek-V3"],
-        ["burntsushi/ripgrep", "BurntSushi__ripgrep"],
-      ]),
+      publishedRepos: new Set(["deepseek-ai/deepseek-v3", "burntsushi/ripgrep"]),
     });
 
     // External competitor -> GitHub link in new tab, no internal guide pill
@@ -205,12 +208,12 @@ describe("site renderSafeMarkdown dual-layer & legacy support", () => {
       rendered.html,
       /<a href="https:\/\/github\.com\/sgl-project\/sglang" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>sgl-project\/sglang<\/code><\/a>/,
     );
-    assert.doesNotMatch(rendered.html, /\/repos\/sgl-project__sglang\//);
+    assert.doesNotMatch(rendered.html, /\/repos\/sgl-project\/sglang\//);
 
-    // Indexed competitor -> GitHub link + adjacent 本站导读 → pill
+    // Indexed competitor -> GitHub link + adjacent lowercase canonical 本站导读 → pill
     assert.match(
       rendered.html,
-      /<a href="https:\/\/github\.com\/BurntSushi\/ripgrep" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>BurntSushi\/ripgrep<\/code><\/a><a href="\/repos\/BurntSushi__ripgrep\/" class="repo-guide-pill" title="查看本站 BurntSushi\/ripgrep 导读">本站导读 →<\/a>/,
+      /<a href="https:\/\/github\.com\/BurntSushi\/ripgrep" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>BurntSushi\/ripgrep<\/code><\/a><a href="\/repos\/burntsushi\/ripgrep\/" class="repo-guide-pill" title="查看本站 BurntSushi\/ripgrep 导读">本站导读 →<\/a>/,
     );
 
     // Current repo itself -> GitHub link, but NO self-referential 本站导读 → pill
@@ -218,10 +221,18 @@ describe("site renderSafeMarkdown dual-layer & legacy support", () => {
       rendered.html,
       /<a href="https:\/\/github\.com\/deepseek-ai\/DeepSeek-V3" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>deepseek-ai\/DeepSeek-V3<\/code><\/a>/,
     );
-    assert.doesNotMatch(rendered.html, /\/repos\/deepseek-ai__DeepSeek-V3\//);
+    assert.doesNotMatch(rendered.html, /\/repos\/deepseek-ai\/deepseek-v3\//);
 
     // Two-segment file/dir paths NOT in allowlist remain plain <code> elements
     assert.match(rendered.html, / 的 <code>inference\/model\.py<\/code> 或 <code>packages\/core<\/code> 目录/);
     assert.equal(rendered.citations, 0);
+  });
+
+  it("normalizes canonical URL helpers to lowercase while keeping domain filter query clean", () => {
+    assert.deepEqual(repoRouteParams("FiloSottile/age"), { owner: "filosottile", repo: "age" });
+    assert.equal(repoPath("deepseek-ai/DeepSeek-V3"), "/repos/deepseek-ai/deepseek-v3/");
+    assert.equal(repoOwnerPath("BurntSushi/ripgrep"), "/repos/burntsushi/");
+    assert.equal(repoOwnerPath("BurntSushi"), "/repos/burntsushi/");
+    assert.equal(domainFilterPath("networking"), "/?domain=networking");
   });
 });

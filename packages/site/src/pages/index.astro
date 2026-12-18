@@ -1,5 +1,5 @@
 ---
-import { DIFFICULTY_LABELS, DOMAIN_LABELS, DOMAIN_TAGS } from "@repo-anatomy/schema";
+import { DIFFICULTY_LABELS, DOMAIN_LABELS, DOMAIN_TAGS, repoPath } from "@repo-anatomy/schema";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { loadAllRepos } from "../lib/content";
 import { languageColor } from "../lib/languages";
@@ -69,37 +69,79 @@ const splitRepo = (ownerRepo: string) => {
     <p class="empty">暂无已发布的导读报告。请先运行 <code>pnpm anatomy analyze</code> 并通过 publisher 发布。</p>
   ) : (
     <section id="repo-grid" class="repo-grid">
-      {repos.map(({ meta, citations, readingMinutes }) => (
-        <article
-          class="repo-card"
-          data-href={`/repos/${meta.slug}/`}
-          data-lang={meta.primaryLanguage}
-          data-domains={meta.domains.join(",")}
-          data-search={`${meta.ownerRepo} ${meta.oneLiner} ${meta.primaryLanguage} ${meta.domains.map((d) => DOMAIN_LABELS[d]).join(" ")}`.toLowerCase()}
-        >
-          <div class="card-top">
-            <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
-            <span class={`diff diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
-          </div>
-          <h2 class="repo-card-title">
-            <a href={`/repos/${meta.slug}/`}>
-              <span class="title-owner">{splitRepo(meta.ownerRepo).owner}/</span>{splitRepo(meta.ownerRepo).name}
-            </a>
-          </h2>
-          <p class="repo-card-desc">{meta.oneLiner}</p>
-          <div class="tags">
-            {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
-          </div>
-          <div class="repo-card-foot">
-            <span class="refs">↗ {citations} 处引用</span>
-            <span>约 {readingMinutes} 分钟</span>
-            <span>@{meta.commitSha.slice(0, 7)}</span>
-          </div>
-        </article>
-      ))}
+      {repos.map(({ meta, citations, readingMinutes }) => {
+        const href = repoPath(meta.ownerRepo);
+        return (
+          <article
+            class="repo-card"
+            data-href={href}
+            data-lang={meta.primaryLanguage}
+            data-domains={meta.domains.join(",")}
+            data-search={`${meta.ownerRepo} ${meta.oneLiner} ${meta.primaryLanguage} ${meta.domains.map((d) => DOMAIN_LABELS[d]).join(" ")}`.toLowerCase()}
+          >
+            <div class="card-top">
+              <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
+              <span class={`diff diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+            </div>
+            <h2 class="repo-card-title">
+              <a href={href}>
+                <span class="title-owner">{splitRepo(meta.ownerRepo).owner}/</span>{splitRepo(meta.ownerRepo).name}
+              </a>
+            </h2>
+            <p class="repo-card-desc">{meta.oneLiner}</p>
+            <div class="tags">
+              {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
+            </div>
+            <div class="repo-card-foot">
+              <span class="refs">↗ {citations} 处引用</span>
+              <span>约 {readingMinutes} 分钟</span>
+              <span>@{meta.commitSha.slice(0, 7)}</span>
+            </div>
+          </article>
+        );
+      })}
     </section>
   )}
   <p id="no-results" class="empty" hidden>没有匹配的导读，换个关键词试试。</p>
+
+  <script is:inline>
+    (() => {
+      if (!window.location.search) return;
+      const params = new URLSearchParams(window.location.search);
+      const wantDomain = params.get("domain") || "";
+      const wantLang = params.get("lang") || "";
+      if (!wantDomain && !wantLang) return;
+
+      const validVal = (group, val) => {
+        if (!val) return "";
+        const btn = document.querySelector(
+          `[data-filter-group="${group}"] .filter-btn[data-value="${CSS.escape(val)}"]`,
+        );
+        if (!btn) return "";
+        document
+          .querySelectorAll(`[data-filter-group="${group}"] .filter-btn`)
+          .forEach((b) => b.classList.toggle("active", b === btn));
+        return val;
+      };
+
+      const activeDomain = validVal("domain", wantDomain);
+      const activeLang = validVal("lang", wantLang);
+      if (!activeDomain && !activeLang) return;
+
+      const cards = Array.from(document.querySelectorAll(".repo-card"));
+      let anyVisible = false;
+      for (const card of cards) {
+        const matchLang = !activeLang || card.getAttribute("data-lang") === activeLang;
+        const domains = (card.getAttribute("data-domains") || "").split(",");
+        const matchDomain = !activeDomain || domains.includes(activeDomain);
+        const show = matchLang && matchDomain;
+        card.style.display = show ? "" : "none";
+        if (show) anyVisible = true;
+      }
+      const noResults = document.getElementById("no-results");
+      if (noResults) noResults.hidden = cards.length === 0 || anyVisible;
+    })();
+  </script>
 
   <script>
     interface PagefindResultData {
@@ -182,6 +224,40 @@ const splitRepo = (ownerRepo: string) => {
       if (noResults) noResults.hidden = cards.length === 0 || cards.some((c) => c.style.display !== "none");
     }
 
+    function syncFilterUrl() {
+      const url = new URL(window.location.href);
+      if (state.domain) url.searchParams.set("domain", state.domain);
+      else url.searchParams.delete("domain");
+      if (state.lang) url.searchParams.set("lang", state.lang);
+      else url.searchParams.delete("lang");
+      history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+
+    function activateFilterButton(groupKey: "lang" | "domain", value: string): string {
+      const group = document.querySelector<HTMLElement>(`[data-filter-group="${groupKey}"]`);
+      if (!group) return "";
+      const buttons = Array.from(group.querySelectorAll<HTMLButtonElement>(".filter-btn"));
+      const matched = buttons.find((b) => (b.dataset.value ?? "") === value);
+      const effective = matched ? value : "";
+      buttons.forEach((b) => b.classList.toggle("active", (b.dataset.value ?? "") === effective));
+      return effective;
+    }
+
+    function initFromUrl() {
+      const params = new URLSearchParams(window.location.search);
+      state.domain = activateFilterButton("domain", params.get("domain") ?? "");
+      state.lang = activateFilterButton("lang", params.get("lang") ?? "");
+      const q = params.get("q") ?? "";
+      if (searchInput && q !== searchInput.value) {
+        searchInput.value = q;
+      }
+      state.query = q;
+      applyFilters();
+      if (q.trim()) {
+        void runFullTextSearch(q);
+      }
+    }
+
     document.querySelectorAll<HTMLElement>("[data-filter-group]").forEach((group) => {
       const key = group.dataset.filterGroup as "lang" | "domain";
       group.querySelectorAll<HTMLButtonElement>(".filter-btn").forEach((btn) => {
@@ -189,10 +265,14 @@ const splitRepo = (ownerRepo: string) => {
           group.querySelectorAll(".filter-btn").forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           state[key] = btn.dataset.value ?? "";
+          syncFilterUrl();
           applyFilters();
         });
       });
     });
+
+    window.addEventListener("popstate", initFromUrl);
+    initFromUrl();
 
     // Start loading the search index as soon as the box is focused, so the first query is fast.
     searchInput?.addEventListener("focus", () => void loadPagefind(), { once: true });

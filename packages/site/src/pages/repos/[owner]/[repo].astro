@@ -1,15 +1,24 @@
 ---
-import { DIFFICULTY_LABELS, DOMAIN_LABELS } from "@repo-anatomy/schema";
-import BaseLayout from "../../layouts/BaseLayout.astro";
-import { loadAllRepos, type LoadedRepoEntry } from "../../lib/content";
-import { languageColor } from "../../lib/languages";
+import {
+  DIFFICULTY_LABELS,
+  DOMAIN_LABELS,
+  domainFilterPath,
+  repoOwnerPath,
+  repoRouteParams,
+} from "@repo-anatomy/schema";
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import { loadAllRepos, type LoadedRepoEntry } from "../../../lib/content";
+import { languageColor } from "../../../lib/languages";
 
 export async function getStaticPaths() {
   const repos = await loadAllRepos();
-  return repos.map((entry) => ({
-    params: { slug: entry.meta.slug },
-    props: { entry },
-  }));
+  return repos.map((entry) => {
+    const { owner, repo } = repoRouteParams(entry.meta.ownerRepo);
+    return {
+      params: { owner, repo },
+      props: { entry },
+    };
+  });
 }
 
 interface Props {
@@ -39,7 +48,20 @@ const pageTitle = dualLayer
   >
     <article class="report" data-pagefind-body>
       <nav class="crumbs" aria-label="位置" data-pagefind-ignore>
-        <a href="/">~/repos</a><span class="sep">/</span>{owner}<span class="sep">/</span>{name}
+        <a href="/">~/全部项目</a>
+        <span class="sep">/</span>
+        <span class="crumbs-domains">
+          {meta.domains.map((d, idx) => (
+            <>
+              {idx > 0 && <span class="crumbs-dot">·</span>}
+              <a href={domainFilterPath(d)} class="crumbs-domain">{DOMAIN_LABELS[d]}</a>
+            </>
+          ))}
+        </span>
+        <span class="sep">/</span>
+        <span class="crumbs-repo">
+          <a href={repoOwnerPath(meta.ownerRepo)}>{owner}</a><span class="sep-tight">/</span><span class="crumbs-current" aria-current="page">{name}</span>
+        </span>
       </nav>
 
       <!-- The header comes from meta.json; the report body starts at its first section. -->
@@ -52,7 +74,9 @@ const pageTitle = dualLayer
             {dualLayer ? `源码${DIFFICULTY_LABELS[meta.difficulty]}` : DIFFICULTY_LABELS[meta.difficulty]}
           </span>
           <div class="tags">
-            {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
+            {meta.domains.map((d) => (
+              <a href={domainFilterPath(d)} class="tag">{DOMAIN_LABELS[d]}</a>
+            ))}
           </div>
           <a href={meta.repoUrl} class="repo-link" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
         </div>
@@ -409,7 +433,6 @@ const pageTitle = dualLayer
         });
       });
 
-      // Cross-layer jump links (e.g. "→ 源码 Step 3") and outline links
       document.addEventListener("click", (event) => {
         if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
           return;
@@ -454,8 +477,6 @@ const pageTitle = dualLayer
     <script>
       import mermaid from "mermaid";
 
-      // A diagram that would have to shrink below this scale to fit the column is shown at its
-      // natural size instead (scrolls sideways, plus a zoom view), so its labels stay readable.
       const MIN_FIT_SCALE = 0.75;
 
       mermaid.initialize({
@@ -528,15 +549,12 @@ const pageTitle = dualLayer
         if (available <= 0) return;
         const wide = available / natural.width < MIN_FIT_SCALE;
         box.classList.toggle("is-wide", wide);
-        // Zooming only helps when the diagram is not already shown in full at its natural size.
         box.classList.toggle("is-zoomable", natural.width > available);
         svg.style.width = wide ? `${natural.width}px` : "100%";
         svg.style.maxWidth = wide ? "none" : `${natural.width}px`;
         svg.style.height = "auto";
       }
 
-      // Zoom view: one shared <dialog>. The SVG is moved into it and back (not cloned), so the ids
-      // Mermaid uses for arrow markers and styles stay unique on the page.
       const dialog = document.createElement("dialog");
       dialog.className = "mermaid-dialog";
       dialog.setAttribute("aria-label", "放大查看图表");
@@ -558,7 +576,6 @@ const pageTitle = dualLayer
         const natural = naturalSize(svg);
         stage.appendChild(svg);
         dialog.showModal();
-        // Fill the screen, but never show the diagram smaller than its natural size.
         const style = getComputedStyle(stage);
         const availWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const availHeight = stage.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
@@ -574,7 +591,7 @@ const pageTitle = dualLayer
 
       closeButton.addEventListener("click", () => dialog.close());
       dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) dialog.close(); // a click on the backdrop
+        if (event.target === dialog) dialog.close();
       });
       dialog.addEventListener("close", () => {
         restore?.();
@@ -602,8 +619,6 @@ const pageTitle = dualLayer
         box.prepend(toolbar);
       }
 
-      // Only render Mermaid diagrams that are currently visible (not inside a hidden tab),
-      // so SVG getBBox() and scroller.clientWidth always measure real layout dimensions.
       async function renderVisibleMermaid(realignId?: string): Promise<void> {
         const pending = entries.filter((e) => e.state === "idle" && e.box.offsetParent !== null);
         if (pending.length > 0) {

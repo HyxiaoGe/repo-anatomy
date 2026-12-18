@@ -1,0 +1,98 @@
+---
+import {
+  DIFFICULTY_LABELS,
+  DOMAIN_LABELS,
+  repoPath,
+  repoRouteParams,
+} from "@repo-anatomy/schema";
+import BaseLayout from "../../../layouts/BaseLayout.astro";
+import { loadAllRepos, type LoadedRepoEntry } from "../../../lib/content";
+import { languageColor } from "../../../lib/languages";
+
+export async function getStaticPaths() {
+  const repos = await loadAllRepos();
+  const byOwner = new Map<string, { displayOwner: string; entries: LoadedRepoEntry[] }>();
+
+  for (const entry of repos) {
+    const { owner } = repoRouteParams(entry.meta.ownerRepo);
+    const displayOwner = entry.meta.ownerRepo.split("/")[0];
+    const bucket = byOwner.get(owner);
+    if (bucket) {
+      bucket.entries.push(entry);
+    } else {
+      byOwner.set(owner, { displayOwner, entries: [entry] });
+    }
+  }
+
+  return Array.from(byOwner.entries()).map(([owner, { displayOwner, entries }]) => ({
+    params: { owner },
+    props: { displayOwner, entries },
+  }));
+}
+
+interface Props {
+  displayOwner: string;
+  entries: LoadedRepoEntry[];
+}
+
+const { displayOwner, entries } = Astro.props;
+const splitRepo = (ownerRepo: string) => {
+  const [owner, name] = ownerRepo.split("/");
+  return { owner, name };
+};
+---
+
+<BaseLayout
+  title={`${displayOwner} 已收录项目导读 — repo-anatomy`}
+  description={`repo-anatomy 已收录的 ${displayOwner} 开源项目透视与源码解读（共 ${entries.length} 篇）`}
+>
+  <nav class="crumbs" aria-label="位置">
+    <a href="/">~/全部项目</a>
+    <span class="sep">/</span>
+    <span class="crumbs-current" aria-current="page">{displayOwner}</span>
+  </nav>
+
+  <section class="owner-header">
+    <div class="owner-title-row">
+      <h1><span class="title-owner">@</span><span class="grad">{displayOwner}</span></h1>
+      <a
+        href={`https://github.com/${displayOwner}`}
+        class="repo-link"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        GitHub 主页 ↗
+      </a>
+    </div>
+    <p class="owner-sub">本站当前已收录该作者 / 组织下的 <strong>{entries.length}</strong> 篇项目导读。</p>
+  </section>
+
+  <section class="repo-grid">
+    {entries.map(({ meta, citations, readingMinutes }) => (
+      <article class="repo-card">
+        <div class="card-top">
+          <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
+          <span class={`diff diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+        </div>
+        <h2 class="repo-card-title">
+          <a href={repoPath(meta.ownerRepo)}>
+            <span class="title-owner">{splitRepo(meta.ownerRepo).owner}/</span>{splitRepo(meta.ownerRepo).name}
+          </a>
+        </h2>
+        <p class="repo-card-desc">{meta.oneLiner}</p>
+        <div class="tags">
+          {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
+        </div>
+        <div class="repo-card-foot">
+          <span class="refs">↗ {citations} 处引用</span>
+          <span>约 {readingMinutes} 分钟</span>
+          <span>@{meta.commitSha.slice(0, 7)}</span>
+        </div>
+      </article>
+    ))}
+  </section>
+
+  <div class="owner-foot">
+    <a href="/" class="layer-back-link">← 浏览全部已收录项目</a>
+  </div>
+</BaseLayout>

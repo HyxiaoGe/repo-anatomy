@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import {
   isValidOwnerRepo,
   PublishedRepoMetaSchema,
+  repoPath,
   type PublishedRepoMeta,
 } from "@repo-anatomy/schema";
 import type { Element, ElementContent, Root as HastRoot, RootContent, Text } from "hast";
@@ -415,8 +416,8 @@ export interface RenderMarkdownOptions {
   ownRepo?: string;
   /** GitHub-verified competitor owner/repo list from meta.competitors. */
   competitors?: readonly string[];
-  /** Lowercase owner/repo -> site slug map for all published reports on this site. */
-  publishedSlugs?: ReadonlyMap<string, string>;
+  /** Lowercase owner/repo set (or map) of all published reports on this site. */
+  publishedRepos?: ReadonlySet<string>;
 }
 
 const NON_LINKABLE_PARENTS = new Set(["pre", "h1", "h2", "h3", "h4", "h5", "h6", "summary"]);
@@ -444,13 +445,13 @@ function linkVerifiedRepoMentions(
   if (repoLookup.size === 0) return;
 
   const ownLower = options.ownRepo?.toLowerCase();
-  const publishedSlugs = options.publishedSlugs;
+  const publishedRepos = options.publishedRepos;
 
-  const makeGuidePill = (canonical: string, slug: string): Element => ({
+  const makeGuidePill = (canonical: string): Element => ({
     type: "element",
     tagName: "a",
     properties: {
-      href: `/repos/${slug}/`,
+      href: repoPath(canonical),
       className: ["repo-guide-pill"],
       title: `查看本站 ${canonical} 导读`,
     },
@@ -482,9 +483,9 @@ function linkVerifiedRepoMentions(
               target: "_blank",
               rel: ["noopener", "noreferrer"],
             };
-            const guideSlug = lower !== ownLower ? publishedSlugs?.get(lower) : undefined;
-            if (guideSlug) {
-              children.splice(i + 1, 0, makeGuidePill(canonical, guideSlug));
+            const isPublished = lower !== ownLower && Boolean(publishedRepos?.has(lower));
+            if (isPublished) {
+              children.splice(i + 1, 0, makeGuidePill(canonical));
               i += 1;
             }
           }
@@ -518,9 +519,9 @@ function linkVerifiedRepoMentions(
               },
               children: [child],
             };
-            const guideSlug = lower !== ownLower ? publishedSlugs?.get(lower) : undefined;
-            if (guideSlug) {
-              children.splice(i, 1, repoLink, makeGuidePill(canonical, guideSlug));
+            const isPublished = lower !== ownLower && Boolean(publishedRepos?.has(lower));
+            if (isPublished) {
+              children.splice(i, 1, repoLink, makeGuidePill(canonical));
               i += 1;
             } else {
               children[i] = repoLink;
@@ -689,8 +690,8 @@ export function loadAllRepos(): Promise<LoadedRepoEntry[]> {
         rawItems.push({ meta, markdown });
       }
 
-      const publishedSlugs = new Map<string, string>(
-        rawItems.map(({ meta }) => [meta.ownerRepo.toLowerCase(), meta.slug]),
+      const publishedRepos = new Set<string>(
+        rawItems.map(({ meta }) => meta.ownerRepo.toLowerCase()),
       );
 
       const entries: LoadedRepoEntry[] = [];
@@ -698,7 +699,7 @@ export function loadAllRepos(): Promise<LoadedRepoEntry[]> {
         const rendered = await renderSafeMarkdown(markdown, {
           ownRepo: meta.ownerRepo,
           competitors: meta.competitors,
-          publishedSlugs,
+          publishedRepos,
         });
         entries.push({ meta, markdown, ...rendered, readingMinutes: readingMinutes(markdown) });
       }
