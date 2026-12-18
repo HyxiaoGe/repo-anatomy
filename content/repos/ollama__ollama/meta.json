@@ -1,0 +1,30 @@
+{
+  "oneLiner": "面向本地与云端开源大模型的推理运行时与服务端引擎，基于 Go 编排模型调度、多协议 API 网关与多后端 Runner。",
+  "primaryLanguage": "Go",
+  "domains": [
+    "llm-agent",
+    "ai-ml"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "main.go",
+    "cmd/cmd.go",
+    "server/sched.go",
+    "llm/server.go",
+    "llm/llama_server.go"
+  ],
+  "competitors": [
+    "ggml-org/llama.cpp"
+  ],
+  "lang": "zh-CN",
+  "slug": "ollama__ollama",
+  "ownerRepo": "ollama/ollama",
+  "repoId": 658928958,
+  "repoUrl": "https://github.com/ollama/ollama",
+  "commitSha": "f15458bf676886a48e2d8792f8cf6735fae19794",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1545,
+  "hasMermaid": true
+}
