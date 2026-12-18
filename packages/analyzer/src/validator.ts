@@ -66,6 +66,15 @@ export function findMermaidTagLikeText(markdown: string): string[] {
   return found;
 }
 
+// The model sometimes wraps a citation in a code span: `[[path#L1-L9]]`. Rewritten as-is, the
+// backticks split the link markup into two code spans and the raw URL shows up on the page.
+const CODE_SPAN_CITATION_REGEX = /`(\[\[[^\]#\s`]+#L\d+(?:-L\d+)?\]\])`/g;
+
+/** Removes the backticks around citations that are the whole content of a code span. */
+export function unwrapCodeSpanCitations(markdown: string): string {
+  return markdown.replace(CODE_SPAN_CITATION_REGEX, "$1");
+}
+
 const CITATION_EXACT = /^\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]$/;
 const DOUBLE_BRACKETS = /\[\[[^[\]\n]*\]\]/g;
 
@@ -615,7 +624,7 @@ export function rewriteCitationsToPermalinks(
   commitSha?: string,
 ): string {
   if (!ownerRepo || !commitSha || !canBuildPermalink(ownerRepo, commitSha)) return markdown;
-  return markdown.replace(
+  return unwrapCodeSpanCitations(markdown).replace(
     CITATION_REGEX,
     (full, relPath: string, start: string, end?: string) => {
       const clean = normalizeRepoRelPath(relPath);

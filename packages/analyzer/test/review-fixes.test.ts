@@ -22,6 +22,7 @@ import { createAnatomyTools, type ToolSuiteState } from "../src/tools/index.js";
 import {
   checkCompetitorOnGitHub,
   findRepoReferences,
+  rewriteCitationsToPermalinks,
   validateReportSubmission,
   type CompetitorCheckResult,
 } from "../src/validator.js";
@@ -613,6 +614,17 @@ describe("frp run follow-ups: malformed citations are rejected", () => {
 });
 
 describe("cold-start fact-check follow-ups", () => {
+  it("turns citations wrapped in backticks into real links instead of broken markup", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const md = rewriteCitationsToPermalinks("依赖追踪见 `[[src/dep.ts#L19-L62]]`，调度见 [[src/a.ts#L3]]。", "org/repo", sha);
+    expect(md).toBe(
+      `依赖追踪见 [\`src/dep.ts#L19-L62\`](https://github.com/org/repo/blob/${sha}/src/dep.ts#L19-L62)，` +
+        `调度见 [\`src/a.ts#L3\`](https://github.com/org/repo/blob/${sha}/src/a.ts#L3)。`,
+    );
+    const links = JSON.stringify(parseMarkdown(md)).match(/"type":"link"/g) ?? [];
+    expect(links).toHaveLength(2);
+  });
+
   it("numbers lines like GitHub: a trailing newline does not add an extra line", async () => {
     const repo = createBigFileRepo(); // src/engine.ts is 3 lines ending with a newline
     const state = newState();
