@@ -932,6 +932,69 @@ kbd {
   box-shadow: 0 0 14px rgba(34, 211, 238, 0.18);
 }
 
+/* Verified repository mentions (`owner/repo`) in comparison tables and selection advice */
+.prose a.repo-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: baseline;
+  padding: 1px 7px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.1);
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.prose a.repo-ref code {
+  font-size: 0.82em;
+  color: #e2e8f0;
+  background: none;
+  border: 0;
+  padding: 0;
+  transition: color 0.15s ease;
+}
+
+.prose a.repo-ref::after {
+  content: "↗";
+  font-size: 0.72em;
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+.prose a.repo-ref:hover {
+  border-color: var(--accent-border);
+  background: rgba(34, 211, 238, 0.12);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.16);
+}
+
+.prose a.repo-ref:hover code {
+  color: #7dd3fc;
+}
+
+.prose a.repo-guide-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  vertical-align: baseline;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(167, 139, 250, 0.32);
+  background: rgba(167, 139, 250, 0.09);
+  font-family: var(--mono);
+  font-size: 0.73em;
+  font-weight: 500;
+  line-height: 1.45;
+  color: #c4b5fd;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.prose a.repo-guide-pill:hover {
+  color: #ede9fe;
+  border-color: rgba(167, 139, 250, 0.58);
+  background: rgba(167, 139, 250, 0.18);
+}
+
 .prose blockquote {
   margin: 1.2rem 0;
   padding: 12px 18px;

@@ -175,4 +175,53 @@ describe("site renderSafeMarkdown dual-layer & legacy support", () => {
     assert.match(dualLayer.codeHtml, /id="sec-6-2"/);
     assert.match(dualLayer.codeHtml, /id="sec-7-1"/);
   });
+
+  it("links verified competitor/own `owner/repo` spans to GitHub, adds 本站导读 pill when indexed, and ignores file paths", async () => {
+    const md = [
+      "# deepseek-ai/DeepSeek-V3 项目透视与源码解读",
+      "",
+      "## 4. 同类项目怎么选",
+      "",
+      "| 项目 | 说明 |",
+      "| :--- | :--- |",
+      "| **`sgl-project/sglang`** | 高吞吐推理框架 |",
+      "| `BurntSushi/ripgrep` | 本站已收录项目 |",
+      "",
+      "- 直接阅读 `deepseek-ai/DeepSeek-V3` 的 `inference/model.py` 或 `packages/core` 目录。",
+      "- 生产部署优先使用 `sgl-project/sglang` 或 `BurntSushi/ripgrep`。",
+    ].join("\n");
+
+    const rendered = await renderSafeMarkdown(md, {
+      ownRepo: "deepseek-ai/DeepSeek-V3",
+      competitors: ["sgl-project/sglang", "BurntSushi/ripgrep"],
+      publishedSlugs: new Map([
+        ["deepseek-ai/deepseek-v3", "deepseek-ai__DeepSeek-V3"],
+        ["burntsushi/ripgrep", "BurntSushi__ripgrep"],
+      ]),
+    });
+
+    // External competitor -> GitHub link in new tab, no internal guide pill
+    assert.match(
+      rendered.html,
+      /<a href="https:\/\/github\.com\/sgl-project\/sglang" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>sgl-project\/sglang<\/code><\/a>/,
+    );
+    assert.doesNotMatch(rendered.html, /\/repos\/sgl-project__sglang\//);
+
+    // Indexed competitor -> GitHub link + adjacent 本站导读 → pill
+    assert.match(
+      rendered.html,
+      /<a href="https:\/\/github\.com\/BurntSushi\/ripgrep" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>BurntSushi\/ripgrep<\/code><\/a><a href="\/repos\/BurntSushi__ripgrep\/" class="repo-guide-pill" title="查看本站 BurntSushi\/ripgrep 导读">本站导读 →<\/a>/,
+    );
+
+    // Current repo itself -> GitHub link, but NO self-referential 本站导读 → pill
+    assert.match(
+      rendered.html,
+      /<a href="https:\/\/github\.com\/deepseek-ai\/DeepSeek-V3" class="repo-ref" target="_blank" rel="noopener noreferrer"><code>deepseek-ai\/DeepSeek-V3<\/code><\/a>/,
+    );
+    assert.doesNotMatch(rendered.html, /\/repos\/deepseek-ai__DeepSeek-V3\//);
+
+    // Two-segment file/dir paths NOT in allowlist remain plain <code> elements
+    assert.match(rendered.html, / 的 <code>inference\/model\.py<\/code> 或 <code>packages\/core<\/code> 目录/);
+    assert.equal(rendered.citations, 0);
+  });
 });

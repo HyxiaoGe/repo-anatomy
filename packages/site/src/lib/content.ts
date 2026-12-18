@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  isValidOwnerRepo,
   PublishedRepoMetaSchema,
   type PublishedRepoMeta,
 } from "@repo-anatomy/schema";
@@ -409,13 +410,140 @@ function enhanceVerdictLists(
   for (const n of nodes) visit(n);
 }
 
+export interface RenderMarkdownOptions {
+  /** Canonical owner/repo of the report being rendered (e.g. "deepseek-ai/DeepSeek-V3"). */
+  ownRepo?: string;
+  /** GitHub-verified competitor owner/repo list from meta.competitors. */
+  competitors?: readonly string[];
+  /** Lowercase owner/repo -> site slug map for all published reports on this site. */
+  publishedSlugs?: ReadonlyMap<string, string>;
+}
+
+const NON_LINKABLE_PARENTS = new Set(["pre", "h1", "h2", "h3", "h4", "h5", "h6", "summary"]);
+
+/**
+ * Wraps inline `owner/repo` code spans that match the report's verified `ownRepo` or `competitors`
+ * allowlist in external GitHub links (`a.repo-ref`), and appends a compact internal guide link
+ * (`a.repo-guide-pill`) when a competitor is also published on repo-anatomy.
+ * Never touches 2-segment repo paths (such as `packages/core` or `server/control.go`) outside the allowlist.
+ */
+function linkVerifiedRepoMentions(
+  nodes: RootContent[],
+  options: RenderMarkdownOptions | undefined,
+): void {
+  if (!options) return;
+  const repoLookup = new Map<string, string>();
+  if (options.ownRepo && isValidOwnerRepo(options.ownRepo)) {
+    repoLookup.set(options.ownRepo.toLowerCase(), options.ownRepo);
+  }
+  for (const comp of options.competitors ?? []) {
+    if (isValidOwnerRepo(comp)) {
+      repoLookup.set(comp.toLowerCase(), comp);
+    }
+  }
+  if (repoLookup.size === 0) return;
+
+  const ownLower = options.ownRepo?.toLowerCase();
+  const publishedSlugs = options.publishedSlugs;
+
+  const makeGuidePill = (canonical: string, slug: string): Element => ({
+    type: "element",
+    tagName: "a",
+    properties: {
+      href: `/repos/${slug}/`,
+      className: ["repo-guide-pill"],
+      title: `查看本站 ${canonical} 导读`,
+    },
+    children: [{ type: "text", value: "本站导读 →" }],
+  });
+
+  const visitChildren = (
+    children: Array<RootContent | ElementContent>,
+    insideNoLink: boolean,
+  ) => {
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (child.type !== "element") continue;
+
+      if (child.tagName === "a") {
+        const href = String(child.properties?.href ?? "");
+        const repoUrlMatch = /^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)\/?$/.exec(href);
+        const onlyCode =
+          child.children.length === 1 &&
+          child.children[0].type === "element" &&
+          child.children[0].tagName === "code";
+        if (!insideNoLink && repoUrlMatch && onlyCode) {
+          const lower = repoUrlMatch[1].toLowerCase();
+          const canonical = repoLookup.get(lower);
+          if (canonical) {
+            child.properties = {
+              ...child.properties,
+              className: ["repo-ref"],
+              target: "_blank",
+              rel: ["noopener", "noreferrer"],
+            };
+            const guideSlug = lower !== ownLower ? publishedSlugs?.get(lower) : undefined;
+            if (guideSlug) {
+              children.splice(i + 1, 0, makeGuidePill(canonical, guideSlug));
+              i += 1;
+            }
+          }
+        }
+        continue;
+      }
+
+      const skipHere = insideNoLink || NON_LINKABLE_PARENTS.has(child.tagName);
+      if (!skipHere && child.tagName === "code") {
+        const classNames = Array.isArray(child.properties?.className)
+          ? child.properties.className.map(String)
+          : [];
+        const isPlainInlineCode =
+          !classNames.some((c) => c.startsWith("language-")) &&
+          child.children.length === 1 &&
+          child.children[0].type === "text";
+
+        if (isPlainInlineCode) {
+          const raw = (child.children[0] as Text).value.trim();
+          const lower = raw.toLowerCase();
+          const canonical = repoLookup.get(lower);
+          if (canonical) {
+            const repoLink: Element = {
+              type: "element",
+              tagName: "a",
+              properties: {
+                href: `https://github.com/${canonical}`,
+                className: ["repo-ref"],
+                target: "_blank",
+                rel: ["noopener", "noreferrer"],
+              },
+              children: [child],
+            };
+            const guideSlug = lower !== ownLower ? publishedSlugs?.get(lower) : undefined;
+            if (guideSlug) {
+              children.splice(i, 1, repoLink, makeGuidePill(canonical, guideSlug));
+              i += 1;
+            } else {
+              children[i] = repoLink;
+            }
+            continue;
+          }
+        }
+      }
+
+      visitChildren(child.children, skipHere);
+    }
+  };
+
+  visitChildren(nodes, false);
+}
+
 /**
  * Gives h2/h3 stable ids (sec-1, sec-1-2) for the outline sidebar, splits the section number or
  * Step/亮点 prefix into its own span for styling, marks commit-pinned source links as citations,
- * and splits dual-layer reports into Overview + Code tabs with folded evidence & cross-layer jump links.
+ * links verified competitor `owner/repo` mentions, and splits dual-layer reports into Overview + Code tabs.
  * Runs after rehype-sanitize, so all ids, classes, <details>, and anchor links come strictly from us.
  */
-function rehypeOutline(outline: Outline) {
+function rehypeOutline(outline: Outline, options?: RenderMarkdownOptions) {
   return (tree: HastRoot) => {
     const splitIdx = findDualLayerSplitIndex(tree.children);
     const isDual = splitIdx !== -1;
@@ -487,6 +615,8 @@ function rehypeOutline(outline: Outline) {
       visitNode(child, layer);
     });
 
+    linkVerifiedRepoMentions(tree.children, options);
+
     if (isDual) {
       const overviewNodes = tree.children.slice(0, splitIdx);
       const codeNodes = tree.children.slice(splitIdx + 1);
@@ -515,7 +645,10 @@ export interface RenderedReport {
 
 // Parser plugins must match the analyzer and publisher safety checks (markdown-safety.ts,
 // safety-check.ts), so what they validate is what gets rendered here.
-export async function renderSafeMarkdown(markdown: string): Promise<RenderedReport> {
+export async function renderSafeMarkdown(
+  markdown: string,
+  options?: RenderMarkdownOptions,
+): Promise<RenderedReport> {
   const outline: Outline = { toc: [], citations: 0 };
   const file = await unified()
     .use(remarkParse)
@@ -525,7 +658,7 @@ export async function renderSafeMarkdown(markdown: string): Promise<RenderedRepo
     .use(remarkRehype, { allowDangerousHtml: false })
     .use(rehypeSanitize, sanitizeSchema)
     .use(rehypeWrapTables)
-    .use(rehypeOutline, outline)
+    .use(rehypeOutline, outline, options)
     .use(rehypeStringify)
     .process(markdown);
   return { html: String(file), ...outline };
@@ -542,7 +675,7 @@ export function loadAllRepos(): Promise<LoadedRepoEntry[]> {
       const dirs = readdirSync(CONTENT_REPOS_DIR, { withFileTypes: true }).filter((d) =>
         d.isDirectory(),
       );
-      const entries: LoadedRepoEntry[] = [];
+      const rawItems: Array<{ meta: PublishedRepoMeta; markdown: string }> = [];
 
       for (const dir of dirs) {
         const base = join(CONTENT_REPOS_DIR, dir.name);
@@ -553,7 +686,20 @@ export function loadAllRepos(): Promise<LoadedRepoEntry[]> {
         const rawMeta = JSON.parse(readFileSync(metaPath, "utf8")) as unknown;
         const meta = PublishedRepoMetaSchema.parse(rawMeta);
         const markdown = readFileSync(reportPath, "utf8");
-        const rendered = await renderSafeMarkdown(markdown);
+        rawItems.push({ meta, markdown });
+      }
+
+      const publishedSlugs = new Map<string, string>(
+        rawItems.map(({ meta }) => [meta.ownerRepo.toLowerCase(), meta.slug]),
+      );
+
+      const entries: LoadedRepoEntry[] = [];
+      for (const { meta, markdown } of rawItems) {
+        const rendered = await renderSafeMarkdown(markdown, {
+          ownRepo: meta.ownerRepo,
+          competitors: meta.competitors,
+          publishedSlugs,
+        });
         entries.push({ meta, markdown, ...rendered, readingMinutes: readingMinutes(markdown) });
       }
 
