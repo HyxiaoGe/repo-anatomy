@@ -230,6 +230,9 @@ const splitRepo = (ownerRepo: string) => {
       else url.searchParams.delete("domain");
       if (state.lang) url.searchParams.set("lang", state.lang);
       else url.searchParams.delete("lang");
+      const trimmedQ = state.query.trim();
+      if (trimmedQ) url.searchParams.set("q", trimmedQ);
+      else url.searchParams.delete("q");
       history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
     }
 
@@ -279,6 +282,7 @@ const splitRepo = (ownerRepo: string) => {
 
     searchInput?.addEventListener("input", () => {
       state.query = searchInput.value;
+      syncFilterUrl();
       applyFilters();
       void runFullTextSearch(state.query);
     });

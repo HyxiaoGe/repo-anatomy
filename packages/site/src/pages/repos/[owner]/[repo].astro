@@ -4,6 +4,7 @@ import {
   DOMAIN_LABELS,
   domainFilterPath,
   repoOwnerPath,
+  repoPath,
   repoRouteParams,
 } from "@repo-anatomy/schema";
 import BaseLayout from "../../../layouts/BaseLayout.astro";
@@ -12,20 +13,26 @@ import { languageColor } from "../../../lib/languages";
 
 export async function getStaticPaths() {
   const repos = await loadAllRepos();
+  const ownerCounts = new Map<string, number>();
+  for (const entry of repos) {
+    const { owner } = repoRouteParams(entry.meta.ownerRepo);
+    ownerCounts.set(owner, (ownerCounts.get(owner) ?? 0) + 1);
+  }
   return repos.map((entry) => {
     const { owner, repo } = repoRouteParams(entry.meta.ownerRepo);
     return {
       params: { owner, repo },
-      props: { entry },
+      props: { entry, ownerRepoCount: ownerCounts.get(owner) ?? 1 },
     };
   });
 }
 
 interface Props {
   entry: LoadedRepoEntry;
+  ownerRepoCount: number;
 }
 
-const { entry } = Astro.props;
+const { entry, ownerRepoCount } = Astro.props;
 const { meta, html, toc, citations, readingMinutes, dualLayer } = entry;
 const [owner, name] = meta.ownerRepo.split("/");
 const sha7 = meta.commitSha.slice(0, 7);
@@ -38,35 +45,63 @@ const blobUrl = (path: string) =>
 const pageTitle = dualLayer
   ? `${meta.ownerRepo} 项目透视与源码解读 — repo-anatomy`
   : `${meta.ownerRepo} 源码导读 — repo-anatomy`;
+
+const siteBase = (Astro.site?.toString() ?? "https://repo-anatomy.hyxiao97.workers.dev").replace(
+  /\/$/,
+  "",
+);
+const primaryDomain = meta.domains[0];
+const breadcrumbJsonLd = JSON.stringify({
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    {
+      "@type": "ListItem",
+      position: 1,
+      name: "全部项目",
+      item: `${siteBase}/`,
+    },
+    {
+      "@type": "ListItem",
+      position: 2,
+      name: DOMAIN_LABELS[primaryDomain],
+      item: `${siteBase}${domainFilterPath(primaryDomain)}`,
+    },
+    {
+      "@type": "ListItem",
+      position: 3,
+      name: meta.ownerRepo,
+      item: `${siteBase}${repoPath(meta.ownerRepo)}`,
+    },
+  ],
+}).replace(/</g, "\\u003c");
 ---
 
 <BaseLayout title={pageTitle} description={meta.oneLiner}>
+  <script slot="head" type="application/ld+json" is:inline set:html={breadcrumbJsonLd} />
   <div class="progress" aria-hidden="true"><span></span></div>
   <div
     class:list={["report-layout", dualLayer && "is-dual"]}
     data-active-tab={dualLayer ? "overview" : undefined}
   >
     <article class="report" data-pagefind-body>
-      <nav class="crumbs" aria-label="位置" data-pagefind-ignore>
-        <a href="/">~/全部项目</a>
-        <span class="sep">/</span>
-        <span class="crumbs-domains">
-          {meta.domains.map((d, idx) => (
-            <>
-              {idx > 0 && <span class="crumbs-dot">·</span>}
-              <a href={domainFilterPath(d)} class="crumbs-domain">{DOMAIN_LABELS[d]}</a>
-            </>
-          ))}
-        </span>
-        <span class="sep">/</span>
-        <span class="crumbs-repo">
-          <a href={repoOwnerPath(meta.ownerRepo)}>{owner}</a><span class="sep-tight">/</span><span class="crumbs-current" aria-current="page">{name}</span>
-        </span>
+      <nav class="back-nav" aria-label="返回" data-pagefind-ignore>
+        <a href="/" class="back-link" data-back-home>← 全部项目</a>
       </nav>
 
       <!-- The header comes from meta.json; the report body starts at its first section. -->
       <header class="report-header">
-        <h1><span class="title-owner">{owner}/</span><span class="grad">{name}</span></h1>
+        <h1>
+          {ownerRepoCount >= 2 ? (
+            <a
+              href={repoOwnerPath(meta.ownerRepo)}
+              class="title-owner title-owner-link"
+              title={`查看 ${owner} 已收录的 ${ownerRepoCount} 篇项目导读`}
+            >{owner}/</a>
+          ) : (
+            <span class="title-owner">{owner}/</span>
+          )}<span class="grad">{name}</span>
+        </h1>
         <p class="report-lead">{meta.oneLiner}</p>
         <div class="report-tags">
           <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
@@ -75,7 +110,13 @@ const pageTitle = dualLayer
           </span>
           <div class="tags">
             {meta.domains.map((d) => (
-              <a href={domainFilterPath(d)} class="tag">{DOMAIN_LABELS[d]}</a>
+              <a
+                href={domainFilterPath(d)}
+                class="tag tag-link"
+                title={`浏览「${DOMAIN_LABELS[d]}」领域的全部项目`}
+              >
+                {DOMAIN_LABELS[d]}
+              </a>
             ))}
           </div>
           <a href={meta.repoUrl} class="repo-link" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
@@ -319,6 +360,42 @@ const pageTitle = dualLayer
     const isDual = layout?.classList.contains("is-dual") ?? false;
     const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab-btn]"));
     const tabBar = document.querySelector<HTMLElement>(".report-tabs");
+    const backLink = document.querySelector<HTMLAnchorElement>("[data-back-home]");
+
+    // Remember the homepage filter/search state when navigating from within this site.
+    let referrerHomeUrl: string | null = null;
+    try {
+      if (document.referrer) {
+        const ref = new URL(document.referrer);
+        if (ref.origin === window.location.origin && ref.pathname === "/") {
+          referrerHomeUrl = `${ref.pathname}${ref.search}${ref.hash}`;
+        }
+      }
+    } catch {
+      referrerHomeUrl = null;
+    }
+    const currentDepth = (): number => {
+      const state = window.history.state as { anatomyDepth?: unknown } | null;
+      return typeof state?.anatomyDepth === "number" ? state.anatomyDepth : 0;
+    };
+    const pushInPageUrl = (url: string) => {
+      window.history.pushState({ ...(window.history.state ?? {}), anatomyDepth: currentDepth() + 1 }, "", url);
+    };
+    if (referrerHomeUrl) {
+      if (backLink) backLink.href = referrerHomeUrl;
+      if (window.history.state?.anatomyDepth === undefined) {
+        window.history.replaceState({ ...(window.history.state ?? {}), anatomyDepth: 0 }, "");
+      }
+    }
+    backLink?.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!referrerHomeUrl) return;
+      const stepsBack = currentDepth() + 1;
+      if (window.history.length > stepsBack) {
+        event.preventDefault();
+        window.history.go(-stepsBack);
+      }
+    });
 
     const updateProgress = () => {
       const max = document.documentElement.scrollHeight - window.innerHeight;
@@ -418,7 +495,7 @@ const pageTitle = dualLayer
           if (layout.dataset.activeTab === nextTab && decodeHash() === (nextTab === "code" ? "code" : "")) {
             return;
           }
-          history.pushState(null, "", buildUrlForTab(nextTab));
+          pushInPageUrl(buildUrlForTab(nextTab));
           applyTabDom(nextTab);
         });
       });
@@ -427,7 +504,7 @@ const pageTitle = dualLayer
         link.addEventListener("click", (event) => {
           event.preventDefault();
           const nextTab = (link.dataset.switchTab as TabId) || "overview";
-          history.pushState(null, "", buildUrlForTab(nextTab));
+          pushInPageUrl(buildUrlForTab(nextTab));
           applyTabDom(nextTab);
           tabBar?.scrollIntoView({ behavior: "smooth", block: "start" });
         });
@@ -448,7 +525,7 @@ const pageTitle = dualLayer
 
         event.preventDefault();
         const nextTab = (panel.dataset.tabPanel as TabId) || "overview";
-        history.pushState(null, "", buildUrlForTab(nextTab, rawId));
+        pushInPageUrl(buildUrlForTab(nextTab, rawId));
         applyTabDom(nextTab, rawId);
         targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
       });

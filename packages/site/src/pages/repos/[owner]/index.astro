@@ -46,10 +46,8 @@ const splitRepo = (ownerRepo: string) => {
   title={`${displayOwner} 已收录项目导读 — repo-anatomy`}
   description={`repo-anatomy 已收录的 ${displayOwner} 开源项目透视与源码解读（共 ${entries.length} 篇）`}
 >
-  <nav class="crumbs" aria-label="位置">
-    <a href="/">~/全部项目</a>
-    <span class="sep">/</span>
-    <span class="crumbs-current" aria-current="page">{displayOwner}</span>
+  <nav class="back-nav" aria-label="返回">
+    <a href="/" class="back-link">← 全部项目</a>
   </nav>
 
   <section class="owner-header">
