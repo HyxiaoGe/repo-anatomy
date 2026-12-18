@@ -81,8 +81,9 @@ export function renderReportMarkdown(draft: ReportDraft, ctx: RenderContext): st
   }
   if (draft.tour && draft.tour.length > 0) {
     lines.push("## 3. 源码阅读路线", "");
-    for (const step of draft.tour) {
-      lines.push(`### Step ${step.step}：${text(step.title)}`, "");
+    for (let i = 0; i < draft.tour.length; i++) {
+      const step = draft.tour[i];
+      lines.push(`### Step ${i + 1}：${text(step.title)}`, "");
       lines.push(rewrite(step.summary.trim()), "");
       lines.push(
         `**源码定位**：${step.evidence.map((e) => formatEvidenceLink(e, ctx)).join("；")}`,

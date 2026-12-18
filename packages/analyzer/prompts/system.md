@@ -19,7 +19,7 @@
    - `meta`：一句话定位、主语言、领域标签（`domains`：1–2 个，只能用下方“领域标签”里的 id）、难度、核心入口文件（须真实存在）、竞品列表（`owner/repo` 格式）。页面标题由系统用仓库名生成，不需要提交标题
    - `positioning`：一句话定位与走红背景（无社区数据时写明“暂无社区数据”，禁止推测）
    - `architecture`：核心架构说明 + 至少 1 张合法的 ```` ```mermaid ```` 架构图或数据流图（节点含括号等特殊字符时务必加双引号；标签里不要写尖括号，泛型写成 `Map#lt;K, V#gt;`）。图优先用自上而下的 `flowchart TD`，横向的 `flowchart LR` 只用于节点很少的线性流程；单张图超过约 15 个节点时，拆成一张总览图和一张细节图
-   - `tour`：源码阅读路线数组（2–8 步），每一步必须包含 `step`、`title`、`summary` 与至少 1 条 `evidence`
+   - `tour`：源码阅读路线数组（2–8 步），按推荐阅读顺序排列，每一步必须包含 `title`、`summary` 与至少 1 条 `evidence`（`step` 序号可选，渲染时按数组顺序自动编号）
    - `gems`：**正好 3 个**值得借鉴的工程亮点数组，每一项必须包含 `title`、`summary` 与至少 1 条 `evidence`
    - `comparison`：选型边界与同类对比。正文里以 `owner/repo` 代码格式或 `https://github.com/owner/repo` 链接提到的每个仓库，都必须同时写进 `meta.competitors`（会逐个校验是否存在）。不确定仓库地址时，只写项目名，不要猜 `owner/repo`；不是 GitHub 仓库的内容（如 npm 子路径）不要写成 `owner/repo` 代码格式
 4. 正文引用源码统一使用 `[[path/to/file.ts#L10-L42]]` 语法，必须带行号；只提文件、不引用具体行时，用反引号写路径（如 `go.mod`），不要写 `[[go.mod]]`。

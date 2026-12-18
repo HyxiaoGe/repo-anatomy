@@ -766,4 +766,45 @@ describe("cold-start fact-check follow-ups", () => {
     expect(sections).toContain("tour[step=1]");
     expect(sections).toContain("gems[1]");
   });
+
+  it("allows omitting tour.step and numbers rendered headings & validation errors by array index", async () => {
+    const repo = createBigFileRepo();
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {});
+    await runTool(tools, "repo_read", { path: "src/engine.ts" });
+
+    const payload = fullValidPayload();
+    const tourWithoutStep = payload.tour.map(({ title, summary, evidence }) => ({
+      title,
+      summary,
+      evidence,
+    }));
+
+    // Validator error on index 1 reports tour[step=2] even when step is omitted
+    const errs = await validateReportSubmission(
+      {
+        tour: [
+          tourWithoutStep[0],
+          { ...tourWithoutStep[1], title: "含非法网址 https://evil.com" },
+        ],
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(errs).toHaveLength(1);
+    expect(errs[0].section).toBe("tour[step=2]");
+
+    const res = await runTool(tools, "submit_report", { ...payload, tour: tourWithoutStep });
+    expect(resultText(res)).toContain("全部板块校验通过");
+    expect(state.draft.finalized).toBe(true);
+
+    const rendered = renderReportMarkdown(state.draft, {
+      modelLabel: "google/gemini-4-hydrogen",
+      commitSha: "0123456789abcdef0123456789abcdef01234567",
+      ownerRepo: "org/repo",
+    });
+    expect(rendered).toContain("### Step 1：入口");
+    expect(rendered).toContain("### Step 2：返回值");
+  });
 });

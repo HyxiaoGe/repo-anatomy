@@ -560,8 +560,9 @@ export async function validateReportSubmission(
   }
 
   if (submission.tour) {
-    for (const step of submission.tour) {
-      const sec = `tour[step=${step.step}]`;
+    for (let i = 0; i < submission.tour.length; i++) {
+      const step = submission.tour[i];
+      const sec = `tour[step=${i + 1}]`;
       validatePlainText(sec, "title", step.title, errors);
       for (const ev of step.evidence) {
         validateEvidenceItem(sec, ev, options.repoRoot, options.readRanges, errors);

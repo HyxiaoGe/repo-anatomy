@@ -123,7 +123,7 @@ export const RepoMetaSchema = z.object({
 export type RepoMeta = z.infer<typeof RepoMetaSchema>;
 
 export const TourStepSchema = z.object({
-  step: z.number().int().positive(),
+  step: z.number().int().positive().optional(),
   title: z.string().min(2).max(120),
   summary: z.string().min(20),
   evidence: z.array(EvidenceSchema).min(1),
