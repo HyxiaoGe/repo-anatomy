@@ -1,0 +1,34 @@
+{
+  "oneLiner": "基于 Rust 与 Tokio 全异步 I/O 构建的高性能终端文件管理器，集成了分级任务调度、多协议图像预览与 Lua 并发插件系统。",
+  "primaryLanguage": "Rust",
+  "domains": [
+    "cli"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "yazi-fm/src/main.rs",
+    "yazi-fm/src/app/app.rs",
+    "yazi-fm/src/dispatcher.rs",
+    "yazi-fm/src/executor.rs",
+    "yazi-core/src/core.rs",
+    "yazi-actor/src/actor.rs",
+    "yazi-scheduler/src/scheduler.rs"
+  ],
+  "competitors": [
+    "gokcehan/lf",
+    "ranger/ranger",
+    "Canop/broot",
+    "jarun/nnn"
+  ],
+  "lang": "zh-CN",
+  "slug": "sxyazi__yazi",
+  "ownerRepo": "sxyazi/yazi",
+  "repoId": 663900193,
+  "repoUrl": "https://github.com/sxyazi/yazi",
+  "commitSha": "2e93ed7c780a6dbb134077b75c4e710161e8fbd6",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1295,
+  "hasMermaid": true
+}
