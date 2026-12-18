@@ -1,0 +1,33 @@
+{
+  "oneLiner": "极简纯 PyTorch 全栈大模型训练与对齐框架，支持两小时从零训出 64M 参数语言模型并覆盖 Pretrain、SFT、LoRA、DPO/GRPO 与 Agent RL 全流程。",
+  "primaryLanguage": "Python",
+  "domains": [
+    "ai-ml"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "model/model_minimind.py",
+    "trainer/train_pretrain.py",
+    "trainer/train_grpo.py",
+    "trainer/train_agent.py",
+    "trainer/rollout_engine.py",
+    "dataset/lm_dataset.py",
+    "eval_llm.py"
+  ],
+  "competitors": [
+    "karpathy/nanoGPT",
+    "rasbt/LLMs-from-scratch",
+    "huggingface/trl"
+  ],
+  "lang": "zh-CN",
+  "slug": "jingyaogong__minimind",
+  "ownerRepo": "jingyaogong/minimind",
+  "repoId": 834369920,
+  "repoUrl": "https://github.com/jingyaogong/minimind",
+  "commitSha": "6c774d858ac7069e89c45c9968420438df8d0bb8",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1949,
+  "hasMermaid": true
+}
