@@ -4,6 +4,7 @@ import {
   PublishedRepoMetaSchema,
   type PublishedRepoMeta,
 } from "@repo-anatomy/schema";
+import type { Element, Root as HastRoot } from "hast";
 import type { Root } from "mdast";
 import rehypeSanitize, { defaultSchema, type Options as SanitizeOptions } from "rehype-sanitize";
 import rehypeStringify from "rehype-stringify";
@@ -47,6 +48,51 @@ function remarkDropReportHeader() {
   };
 }
 
+function columnCount(table: Element): number {
+  let max = 0;
+  const visit = (node: Element) => {
+    if (node.tagName === "tr") {
+      const cells = node.children.filter(
+        (c) => c.type === "element" && (c.tagName === "th" || c.tagName === "td"),
+      );
+      max = Math.max(max, cells.length);
+      return;
+    }
+    for (const child of node.children) if (child.type === "element") visit(child);
+  };
+  visit(table);
+  return max;
+}
+
+/**
+ * Wraps every table in a box that scrolls sideways, so a wide comparison table scrolls inside the
+ * article instead of widening the whole page on phones. Tables with 3+ columns also get a minimum
+ * width (about 7em per column, see global.css), so narrow screens scroll them instead of squeezing
+ * each column to a few characters. Runs after rehype-sanitize: these classes come from us.
+ */
+function rehypeWrapTables() {
+  const wrap = (parent: HastRoot | Element) => {
+    parent.children.forEach((child, index) => {
+      if (child.type !== "element") return;
+      if (child.tagName !== "table") {
+        wrap(child);
+        return;
+      }
+      const columns = columnCount(child);
+      if (columns >= 3) {
+        child.properties = { ...child.properties, className: [`table-cols-${Math.min(columns, 8)}`] };
+      }
+      parent.children[index] = {
+        type: "element",
+        tagName: "div",
+        properties: { className: ["table-scroll"] },
+        children: [child],
+      };
+    });
+  };
+  return (tree: HastRoot) => wrap(tree);
+}
+
 // Parser plugins must match the analyzer and publisher safety checks (markdown-safety.ts,
 // safety-check.ts), so what they validate is what gets rendered here.
 const markdownRenderer = unified()
@@ -56,6 +102,7 @@ const markdownRenderer = unified()
   .use(remarkDropReportHeader)
   .use(remarkRehype, { allowDangerousHtml: false })
   .use(rehypeSanitize, sanitizeSchema)
+  .use(rehypeWrapTables)
   .use(rehypeStringify);
 
 export async function renderSafeMarkdown(markdown: string): Promise<string> {

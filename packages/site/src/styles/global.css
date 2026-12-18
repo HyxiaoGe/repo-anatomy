@@ -245,7 +245,8 @@ main {
 
 .repo-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  /* min(): on screens narrower than one card, the card shrinks instead of overflowing the page */
+  grid-template-columns: repeat(auto-fill, minmax(min(310px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -373,6 +374,7 @@ main {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 32px 36px;
+  overflow-wrap: break-word;
 }
 
 .prose h1 {
@@ -408,6 +410,8 @@ main {
   background: var(--inline-code-bg);
   padding: 2px 5px;
   border-radius: 4px;
+  /* Long paths such as crates/searcher/src/searcher/core.rs must not widen the page on phones */
+  overflow-wrap: anywhere;
 }
 
 .prose pre {
@@ -442,6 +446,25 @@ main {
 .prose th {
   background: var(--surface-muted);
 }
+
+/* Tables scroll inside their own box instead of widening the page (rehypeWrapTables in content.ts) */
+.table-scroll {
+  overflow-x: auto;
+  margin: 1rem 0;
+}
+
+.prose .table-scroll table {
+  margin: 0;
+}
+
+
+/* About 7em per column, so narrow screens scroll a table instead of squeezing its columns */
+.prose table.table-cols-3 { min-width: 21em; }
+.prose table.table-cols-4 { min-width: 28em; }
+.prose table.table-cols-5 { min-width: 35em; }
+.prose table.table-cols-6 { min-width: 42em; }
+.prose table.table-cols-7 { min-width: 49em; }
+.prose table.table-cols-8 { min-width: 56em; }
 
 .mermaid-box {
   background: #ffffff;
@@ -540,6 +563,11 @@ main {
 @media (max-width: 640px) {
   .prose {
     padding: 20px;
+  }
+  /* Tables scroll sideways on phones anyway, so code in a cell keeps its width instead of
+     breaking mid-word. On wider screens it may break, so the table fits the column. */
+  .prose .table-scroll code {
+    overflow-wrap: normal;
   }
   .brand-sub {
     display: none;
