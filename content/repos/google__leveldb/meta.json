@@ -1,0 +1,34 @@
+{
+  "oneLiner": "Google 开源的经典单机嵌入式有序 KV 存储引擎，基于 LSM-Tree 架构实现高吞吐写入、MVCC 快照隔离与范围扫描。",
+  "primaryLanguage": "C++",
+  "domains": [
+    "database"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "include/leveldb/db.h",
+    "db/db_impl.cc",
+    "db/memtable.cc",
+    "db/skiplist.h",
+    "db/version_set.h",
+    "table/table.cc",
+    "util/cache.cc"
+  ],
+  "competitors": [
+    "facebook/rocksdb",
+    "cockroachdb/pebble",
+    "syndtr/goleveldb",
+    "etcd-io/bbolt"
+  ],
+  "lang": "zh-CN",
+  "slug": "google__leveldb",
+  "ownerRepo": "google/leveldb",
+  "repoId": 23405758,
+  "repoUrl": "https://github.com/google/leveldb",
+  "commitSha": "29465588d3dfdc80fba5e198037582b8fdb5dd60",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1891,
+  "hasMermaid": true
+}
