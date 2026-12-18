@@ -1,8 +1,10 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 
-export const MAX_READ_FILE_BYTES = 100 * 1024; // 100 KB
+export const MAX_READ_FILE_BYTES = 2 * 1024 * 1024; // 2 MB whole-file cap against generated dumps
 export const MAX_READ_LINES = 250;
+export const MAX_READ_RESPONSE_BYTES = 32 * 1024; // 32 KB per repo_read call
+export const MAX_SINGLE_LINE_BYTES = 4 * 1024; // 4 KB single-line cap to catch un-suffixed minified files
 
 export const IGNORED_DIRS = new Set([
   ".git",
@@ -230,12 +232,25 @@ export function assertReadableSourceFile(absPath: string, relPath: string): void
     );
   }
 
-  // Quick NUL-byte check for binary files without known extensions
+  // NUL-byte check (first 4 KB) for binary files without known extensions, plus overlong-line
+  // check across the file to reject un-suffixed minified bundles consistently in repo_read & validator.
   const buf = readFileSync(absPath);
   const sampleLen = Math.min(buf.length, 4096);
-  for (let i = 0; i < sampleLen; i++) {
-    if (buf[i] === 0) {
+  let lineBytes = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const byte = buf[i];
+    if (i < sampleLen && byte === 0) {
       throw new SafeFsError(`Binary content detected: ${relPath}`);
+    }
+    if (byte === 0x0a) {
+      lineBytes = 0;
+    } else if (byte !== 0x0d) {
+      lineBytes += 1;
+      if (lineBytes > MAX_SINGLE_LINE_BYTES) {
+        throw new SafeFsError(
+          `Minified or overlong-line file is blocked from reading (line exceeds ${MAX_SINGLE_LINE_BYTES} bytes): ${relPath}`,
+        );
+      }
     }
   }
 }

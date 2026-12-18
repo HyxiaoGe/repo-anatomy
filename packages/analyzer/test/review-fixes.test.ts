@@ -807,4 +807,82 @@ describe("cold-start fact-check follow-ups", () => {
     expect(rendered).toContain("### Step 1：入口");
     expect(rendered).toContain("### Step 2：返回值");
   });
+
+  it("reads and validates >100KB multi-line source files while capping output at 32KB and blocking minified/over-2MB files consistently", async () => {
+    const repo = createBigFileRepo();
+    // 1) ~320KB normal Python file (4,000 lines * ~80 bytes) -> both repo_read and validator succeed
+    const largePyLines = Array.from({ length: 4000 }, (_, i) =>
+      i === 2499
+        ? "class APIRoute:  # core FastAPI route class deep inside >100KB file"
+        : `def helper_${i}(request: str) -> str: return "${"a".repeat(36)}"`,
+    );
+    writeFileSync(join(repo, "src", "routing.py"), `${largePyLines.join("\n")}\n`);
+
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {});
+    const readRes = await runTool(tools, "repo_read", {
+      path: "src/routing.py",
+      startLine: 2450,
+      endLine: 2550,
+    });
+    expect(resultText(readRes)).toContain("2500: class APIRoute:");
+    expect(state.readRanges.at(-1)).toEqual({
+      path: "src/routing.py",
+      startLine: 2450,
+      endLine: 2550,
+    });
+
+    const validLargeCite = await validateReportSubmission(
+      {
+        meta: { ...fullValidPayload().meta, coreEntrypoints: ["src/routing.py"] },
+        tour: [
+          {
+            title: "核心路由",
+            summary: "深入 `APIRoute`（[[src/routing.py#L2495-L2505]]）查看请求分发流程。",
+            evidence: [{ path: "src/routing.py", startLine: 2495, endLine: 2505, symbol: "APIRoute" }],
+          },
+          {
+            title: "辅助函数",
+            summary: "查看同文件内的辅助函数组织结构与参数约定。",
+            evidence: [{ path: "src/routing.py", startLine: 2450, endLine: 2460, symbol: "helper_2450" }],
+          },
+        ],
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(validLargeCite).toEqual([]);
+
+    // 2) Wide lines (~400 bytes/line * 250 lines = ~100KB) -> capped at <=32KB and readRanges records actual returned endLine
+    const wideLines = Array.from({ length: 250 }, (_, i) => `const row_${i} = "${"w".repeat(380)}";`);
+    writeFileSync(join(repo, "src", "wide.ts"), `${wideLines.join("\n")}\n`);
+    const wideRes = await runTool(tools, "repo_read", { path: "src/wide.ts", startLine: 1, endLine: 250 });
+    expect(resultText(wideRes)).toContain("capped at 32KB");
+    const recordedWide = state.readRanges.at(-1)!;
+    expect(recordedWide.startLine).toBe(1);
+    expect(recordedWide.endLine).toBeLessThan(120);
+    expect(recordedWide.endLine).toBeGreaterThan(60);
+
+    // 3) Un-suffixed minified bundle (single line > 4KB) -> rejected by BOTH repo_read and validator coreEntrypoints
+    writeFileSync(join(repo, "src", "bundle.js"), `var x="${"m".repeat(5000)}";\n`);
+    await expect(runTool(tools, "repo_read", { path: "src/bundle.js" })).rejects.toThrow(/Minified or overlong-line/);
+    const minifiedErrs = await validateReportSubmission(
+      { meta: { ...fullValidPayload().meta, coreEntrypoints: ["src/bundle.js"] }, finalize: false } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: [] },
+    );
+    expect(minifiedErrs[0]?.message).toContain("Minified or overlong-line");
+
+    // 4) >2MB generated dump -> rejected by BOTH repo_read and validator
+    const over2Mb = `${Array.from({ length: 30000 }, () => "x".repeat(75)).join("\n")}\n`;
+    writeFileSync(join(repo, "src", "generated.ts"), over2Mb);
+    await expect(runTool(tools, "repo_read", { path: "src/generated.ts" })).rejects.toThrow(/exceeds 2097152 bytes/);
+    const hugeErrs = await validateReportSubmission(
+      { meta: { ...fullValidPayload().meta, coreEntrypoints: ["src/generated.ts"] }, finalize: false } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: [] },
+    );
+    expect(hugeErrs[0]?.message).toContain("exceeds 2097152 bytes");
+  });
 });

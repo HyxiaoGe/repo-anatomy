@@ -10,6 +10,7 @@ import {
   IGNORED_DIRS,
   isSensitiveFile,
   MAX_READ_LINES,
+  MAX_READ_RESPONSE_BYTES,
   RG_EXCLUDE_GLOBS,
   safeResolveInRepo,
   splitSourceLines,
@@ -356,7 +357,7 @@ export function createAnatomyTools(
     name: "repo_read",
     label: "repo_read",
     description:
-      "Read lines from a source file (read-only, max 250 lines per call, blocks >100KB/lock/binary/sensitive/symlinks).",
+      "Read lines from a source file (read-only, max 250 lines and 32KB per call, blocks >2MB/minified/lock/binary/sensitive/symlinks).",
     parameters: asPiParameters(RepoReadArgsSchema),
     async execute(_toolCallId, rawParams) {
       const { path: relPath, startLine, endLine } = RepoReadArgsSchema.parse(rawParams ?? {});
@@ -368,11 +369,28 @@ export function createAnatomyTools(
       const allLines = splitSourceLines(readFileSync(absPath, "utf8"));
       const effectiveStart = Math.min(startLine, Math.max(1, allLines.length));
       const requestedEnd = endLine ?? effectiveStart + MAX_READ_LINES - 1;
-      const effectiveEnd = Math.min(
+      const maxLineEnd = Math.min(
         allLines.length,
         effectiveStart + MAX_READ_LINES - 1,
         Math.max(effectiveStart, requestedEnd),
       );
+
+      const formattedLines: string[] = [];
+      let usedBytes = 0;
+      let effectiveEnd = effectiveStart - 1;
+      let cappedByBytes = false;
+
+      for (let lineNo = effectiveStart; lineNo <= maxLineEnd; lineNo++) {
+        const formatted = `${lineNo}: ${allLines[lineNo - 1]}`;
+        const lineBytes = Buffer.byteLength(formatted, "utf8") + (formattedLines.length > 0 ? 1 : 0);
+        if (formattedLines.length > 0 && usedBytes + lineBytes > MAX_READ_RESPONSE_BYTES) {
+          cappedByBytes = true;
+          break;
+        }
+        formattedLines.push(formatted);
+        usedBytes += lineBytes;
+        effectiveEnd = lineNo;
+      }
 
       state.readRanges.push({
         path: canonicalRel,
@@ -380,15 +398,14 @@ export function createAnatomyTools(
         endLine: effectiveEnd,
       });
 
-      const numbered = allLines
-        .slice(effectiveStart - 1, effectiveEnd)
-        .map((line, idx) => `${effectiveStart + idx}: ${line}`)
-        .join("\n");
-
-      const header = `# ${canonicalRel} (lines ${effectiveStart}-${effectiveEnd} of ${allLines.length})\n`;
+      const numbered = formattedLines.join("\n");
+      const capSuffix = cappedByBytes
+        ? `, capped at ${Math.round(MAX_READ_RESPONSE_BYTES / 1024)}KB`
+        : "";
+      const header = `# ${canonicalRel} (lines ${effectiveStart}-${effectiveEnd} of ${allLines.length}${capSuffix})\n`;
       return {
         content: [{ type: "text", text: appendBudgetNotice(header + numbered, state) }],
-        details: { path: canonicalRel, startLine: effectiveStart, endLine: effectiveEnd },
+        details: { path: canonicalRel, startLine: effectiveStart, endLine: effectiveEnd, cappedByBytes },
       };
     },
   };
