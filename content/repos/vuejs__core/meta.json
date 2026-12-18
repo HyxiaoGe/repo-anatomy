@@ -1,0 +1,34 @@
+{
+  "oneLiner": "渐进式 Web UI 框架 Vue 3 的核心 Monorepo 仓库，集成了基于双向链表的细粒度响应式系统、编译期优化的模板编译器与跨平台虚拟 DOM 运行时。",
+  "primaryLanguage": "TypeScript",
+  "domains": [
+    "frontend"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "packages/vue/src/index.ts",
+    "packages/reactivity/src/dep.ts",
+    "packages/reactivity/src/effect.ts",
+    "packages/runtime-core/src/renderer.ts",
+    "packages/runtime-core/src/scheduler.ts",
+    "packages/runtime-core/src/vnode.ts",
+    "packages/compiler-core/src/compile.ts"
+  ],
+  "competitors": [
+    "facebook/react",
+    "sveltejs/svelte",
+    "solidjs/solid",
+    "preactjs/preact"
+  ],
+  "lang": "zh-CN",
+  "slug": "vuejs__core",
+  "ownerRepo": "vuejs/core",
+  "repoId": 137078487,
+  "repoUrl": "https://github.com/vuejs/core",
+  "commitSha": "b1b5fc9b9b53c2e53c9da1867363bb21c9a9a951",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1189,
+  "hasMermaid": true
+}
