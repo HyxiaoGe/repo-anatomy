@@ -244,7 +244,7 @@ export async function createHardenedSession(
     maxReadCalls: config.maxReadCalls,
     explorationCalls: 0,
     validationFailures: 0,
-    maxRepairAttempts: 2,
+    maxRepairAttempts: 3,
     validationExhausted: false,
     lastValidationErrors: [],
     validationWarnings: [],

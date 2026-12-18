@@ -1,9 +1,14 @@
 import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { extname, join, relative, sep } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { SubmitReportArgsSchema, type ReportDraft } from "@repo-anatomy/schema";
+import {
+  SubmitReportArgsSchema,
+  type QuickStartDraft,
+  type QuickStartSubmission,
+  type ReportDraft,
+} from "@repo-anatomy/schema";
 import { z } from "zod";
 import {
   assertReadableSourceFile,
@@ -78,13 +83,107 @@ export interface ToolSuiteState {
 const SUBMIT_FIELDS = [
   "meta",
   "positioning",
+  "quickStart",
+  "howItWorks",
+  "verdicts",
+  "comparison",
+  "health",
   "architecture",
   "tour",
   "gems",
-  "comparison",
-  "health",
   "finalize",
 ] as const;
+
+const EXT_TO_CODE_LANG: Record<string, string> = {
+  ".ts": "ts",
+  ".tsx": "tsx",
+  ".js": "js",
+  ".jsx": "jsx",
+  ".mjs": "js",
+  ".py": "python",
+  ".go": "go",
+  ".rs": "rust",
+  ".java": "java",
+  ".kt": "kotlin",
+  ".c": "c",
+  ".h": "c",
+  ".cc": "cpp",
+  ".cpp": "cpp",
+  ".hpp": "cpp",
+  ".cs": "csharp",
+  ".rb": "ruby",
+  ".php": "php",
+  ".swift": "swift",
+  ".dart": "dart",
+  ".lua": "lua",
+  ".sh": "bash",
+  ".zsh": "bash",
+  ".toml": "toml",
+  ".yaml": "yaml",
+  ".yml": "yaml",
+  ".json": "json",
+  ".jsonc": "jsonc",
+  ".ini": "ini",
+  ".conf": "ini",
+  ".sql": "sql",
+  ".dockerfile": "dockerfile",
+};
+
+/**
+ * Extracts the exact `[startLine, endLine]` slice verbatim from the cloned repository for `quickStart`.
+ * Strips outer markdown code fences if the model cited a fenced block inside README.md, and dedents common leading spaces.
+ */
+export function extractQuickStartDraft(
+  repoRoot: string,
+  submission: QuickStartSubmission,
+): QuickStartDraft {
+  const canonicalRoot = realpathSync(repoRoot);
+  const abs = safeResolveInRepo(canonicalRoot, submission.source.path);
+  assertReadableSourceFile(abs, submission.source.path);
+  const canonicalRel = relative(canonicalRoot, abs).split(sep).join("/");
+  const allLines = splitSourceLines(readFileSync(abs, "utf8"));
+  let slice = allLines.slice(submission.source.startLine - 1, submission.source.endLine);
+
+  let fenceLang = "";
+  if (slice.length >= 2) {
+    const openMatch = slice[0].match(/^\s*(?:`{3,}|~{3,})\s*([A-Za-z0-9_+-]*)\s*$/);
+    if (openMatch) {
+      fenceLang = openMatch[1] ?? "";
+      slice = slice.slice(1);
+    }
+    if (slice.length >= 1 && /^\s*(?:`{3,}|~{3,})\s*$/.test(slice[slice.length - 1])) {
+      slice = slice.slice(0, -1);
+    }
+  }
+  if (slice.length === 0) {
+    slice = allLines.slice(submission.source.startLine - 1, submission.source.endLine);
+  }
+
+  const nonEmpty = slice.filter((line) => line.trim().length > 0);
+  const minIndent =
+    nonEmpty.length > 0
+      ? Math.min(...nonEmpty.map((line) => line.match(/^[ ]*/)?.[0].length ?? 0))
+      : 0;
+  const extractedCode = slice
+    .map((line) => (minIndent > 0 ? line.slice(minIndent) : line).replace(/\s+$/, ""))
+    .join("\n");
+
+  const inferredLang =
+    submission.lang?.trim() ||
+    fenceLang ||
+    EXT_TO_CODE_LANG[extname(canonicalRel).toLowerCase()] ||
+    "";
+
+  return {
+    description: submission.description,
+    ...(inferredLang ? { lang: inferredLang } : {}),
+    source: {
+      ...submission.source,
+      path: canonicalRel,
+    },
+    extractedCode,
+  };
+}
 
 function submittedFields(raw: unknown): string[] {
   if (!raw || typeof raw !== "object") return [];
@@ -435,7 +534,7 @@ export function createAnatomyTools(
     name: "submit_report",
     label: "submit_report",
     description:
-      "Submit or update report meta and sections (meta, positioning, architecture, tour, gems, comparison, health). Validates citations, Mermaid syntax, and output safety. Set finalize=true when complete.",
+      "Submit or update dual-layer report sections (meta, positioning, quickStart, howItWorks, verdicts, comparison, health, architecture, tour, gems). Validates citations, Mermaid syntax, and output safety. Set finalize=true when complete.",
     parameters: asPiParameters(SubmitReportArgsSchema),
     async execute(_toolCallId, rawParams) {
       const parsedResult = SubmitReportArgsSchema.safeParse(rawParams ?? {});
@@ -477,10 +576,19 @@ export function createAnatomyTools(
       const submitted = submittedFields(parsed);
 
       // Build candidate draft to check completeness without polluting accepted sections on failure
+      const candidateQuickStart =
+        parsed.quickStart === null
+          ? undefined
+          : parsed.quickStart
+            ? { ...parsed.quickStart, extractedCode: "" }
+            : state.draft.quickStart;
       const candidateDraft: ReportDraft = {
         ...state.draft,
+        quickStart: candidateQuickStart,
         ...(parsed.meta ? { meta: parsed.meta } : {}),
         ...(parsed.positioning ? { positioning: parsed.positioning } : {}),
+        ...(parsed.howItWorks ? { howItWorks: parsed.howItWorks } : {}),
+        ...(parsed.verdicts ? { verdicts: parsed.verdicts } : {}),
         ...(parsed.architecture ? { architecture: parsed.architecture } : {}),
         ...(parsed.tour ? { tour: parsed.tour } : {}),
         ...(parsed.gems ? { gems: parsed.gems } : {}),
@@ -501,6 +609,15 @@ export function createAnatomyTools(
       if (parsed.meta && !failedSections.has("meta")) state.draft.meta = parsed.meta;
       if (parsed.positioning && !failedSections.has("positioning"))
         state.draft.positioning = parsed.positioning;
+      if (parsed.quickStart === null) {
+        delete state.draft.quickStart;
+      } else if (parsed.quickStart && !failedSections.has("quickStart")) {
+        state.draft.quickStart = extractQuickStartDraft(canonicalRoot, parsed.quickStart);
+      }
+      if (parsed.howItWorks && !failedSections.has("howItWorks"))
+        state.draft.howItWorks = parsed.howItWorks;
+      if (parsed.verdicts && !failedSections.has("verdicts"))
+        state.draft.verdicts = parsed.verdicts;
       if (parsed.architecture && !failedSections.has("architecture"))
         state.draft.architecture = parsed.architecture;
       if (parsed.tour && !failedSections.has("tour")) state.draft.tour = parsed.tour;

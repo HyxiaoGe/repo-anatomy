@@ -49,7 +49,7 @@ function newState(): ToolSuiteState {
     searchCalls: 0,
     maxSearchCalls: 8,
     readCalls: 0,
-    maxReadCalls: 14,
+    maxReadCalls: 16,
     explorationCalls: 0,
     validationFailures: 0,
     maxRepairAttempts: 2,
@@ -102,6 +102,7 @@ function fullValidPayload() {
   return {
     meta: {
       oneLiner: "一个用于回归测试的最小 TypeScript 引擎示例。",
+      bestFor: "适合需要快速验证确定性源码引用校验管线的开发者。",
       primaryLanguage: "TypeScript",
       domains: ["devtools"],
       difficulty: "beginner",
@@ -109,8 +110,38 @@ function fullValidPayload() {
       competitors: [],
     },
     positioning: { markdown: "这是一个用于回归测试的最小示例项目，暂无社区数据。" },
+    howItWorks: {
+      markdown: '整体工作原理如下：\n\n```mermaid\nflowchart TD\n  A["调用方"] --> B["核心引擎"]\n```\n',
+    },
+    verdicts: {
+      strengths: [
+        {
+          text: "核心引擎入口保持纯函数式返回，无全局可变状态。",
+          basis: "source" as const,
+          evidence: ENGINE_EVIDENCE,
+          relatedTourStep: 1,
+        },
+        {
+          text: "返回路径简单直接，单测覆盖零外部依赖。",
+          basis: "source" as const,
+          evidence: ENGINE_EVIDENCE,
+          relatedGem: 1,
+        },
+      ],
+      limits: [
+        {
+          text: "返回值固定为常量，不支持动态参数计算。",
+          basis: "source" as const,
+          evidence: ENGINE_EVIDENCE,
+        },
+        {
+          text: "仅作单机演示用途，不提供持久化或网络接口。",
+          basis: "general" as const,
+        },
+      ],
+    },
     architecture: {
-      markdown: '整体结构如下：\n\n```mermaid\nflowchart TD\n  A["cli"] --> B["engine"]\n```\n',
+      markdown: "核心实现位于 [[src/engine.ts#L1-L3]]，整体结构简洁清晰。",
     },
     tour: [
       { step: 1, title: "入口", summary: "从 `runEngine` 开始阅读整个流程。", evidence: ENGINE_EVIDENCE },
@@ -361,7 +392,7 @@ describe("P1: citations must point at lines that were actually read", () => {
     );
     expect(evidence).toBe("");
     const inline = await errorsFor(
-      { positioning: { markdown: "详见 [[src/big.ts#L1-L150]] 的完整实现细节。" }, finalize: false },
+      { architecture: { markdown: "详见 [[src/big.ts#L1-L150]] 的完整实现细节。" }, finalize: false },
       fullyRead,
     );
     expect(inline).toBe("");
@@ -376,9 +407,9 @@ describe("P1: citations must point at lines that were actually read", () => {
   });
 
   it("requires every line of an inline citation to have been read", async () => {
-    const partly = await errorsFor({ positioning: { markdown: "详见 [[src/big.ts#L5-L20]] 的实现细节。" }, finalize: false });
+    const partly = await errorsFor({ architecture: { markdown: "详见 [[src/big.ts#L5-L20]] 的实现细节。" }, finalize: false });
     expect(partly).toContain("包含未用 repo_read 读过的行（第 11 行起）");
-    const fully = await errorsFor({ positioning: { markdown: "详见 [[src/big.ts#L2-L8]] 的实现细节。" }, finalize: false });
+    const fully = await errorsFor({ architecture: { markdown: "详见 [[src/big.ts#L2-L8]] 的实现细节。" }, finalize: false });
     expect(fully).toBe("");
   });
 
@@ -622,9 +653,9 @@ describe("Content format: fixed domain tags and repository-name titles", () => {
         generatedAt: new Date("2026-12-17T16:14:07Z"),
       },
     );
-    expect(md.split("\n")[0]).toBe("# junegunn/fzf 源码导读");
+    expect(md.split("\n")[0]).toBe("# junegunn/fzf 项目透视与源码解读");
     expect(md).toContain("- **领域**：命令行与终端 / 搜索与文本处理");
-    expect(md).toContain("- **阅读难度**：进阶");
+    expect(md).toContain("- **源码阅读难度**：进阶");
     expect(md).toContain("生成于 2026-12-17");
 
     const local = renderReportMarkdown({ meta: meta(), finalized: true } as never, {
@@ -632,7 +663,7 @@ describe("Content format: fixed domain tags and repository-name titles", () => {
       commitSha: "0123456789abcdef0123456789abcdef01234567",
       repoLabel: "my_repo [draft]",
     });
-    expect(local.split("\n")[0]).toBe("# my\\_repo \\[draft\\] 源码导读");
+    expect(local.split("\n")[0]).toBe("# my\\_repo \\[draft\\] 项目透视与源码解读");
   });
 });
 
@@ -953,6 +984,9 @@ describe("cold-start fact-check follow-ups", () => {
         coreEntrypoints: routeFiles,
       },
       positioning: {
+        markdown: "面向现代全栈应用的文件系统动态路由模块，暂无社区数据。",
+      },
+      architecture: {
         markdown:
           "动态路由入口见 [[app/(auth)/[id]/page.tsx#L1-L3]]、反引号包裹写法 `[[src/routes/[...slug]/+page.ts#L1-L2]]` 以及 [[$id.tsx#L1]]。",
       },
@@ -1010,5 +1044,108 @@ describe("cold-start fact-check follow-ups", () => {
     expect(malformed.map((e) => e.message).join("\n")).toContain(
       "引用格式不对：[[app/(auth)/[id]/page.tsx]]",
     );
+  });
+
+  it("enforces dual-layer rules: verbatim quickStart extraction (collision-proof against backticks), verdicts basis quotas, overview citation ban, and safe cross-section step indices", async () => {
+    const repo = createBigFileRepo();
+    writeFileSync(
+      join(repo, "README.md"),
+      [
+        "# Demo",
+        "",
+        "```toml",
+        'serverAddr = "203.0.113.10"',
+        "localPort = 8080",
+        'note = "embedded ``` triple backticks inside file"',
+        "```",
+        "",
+      ].join("\n"),
+    );
+
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {});
+    await runTool(tools, "repo_read", { path: "src/engine.ts" });
+    await runTool(tools, "repo_read", { path: "README.md" });
+
+    // 1) Overview sections reject inline [[path#L...]] citations
+    const overviewCiteErr = await validateReportSubmission(
+      { positioning: { markdown: "在速览里偷塞行号 [[src/engine.ts#L1-L3]] 会被拦截。" }, finalize: false } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(overviewCiteErr[0]?.message).toContain("请勿在正文中嵌入");
+
+    // 2) Verdicts reject general in strengths, README disguised as source, and >1 general in limits
+    const badVerdicts = await validateReportSubmission(
+      {
+        verdicts: {
+          strengths: [
+            { text: "用通用经验冒充真本事的违规条目。", basis: "general" },
+            {
+              text: "拿 README 文档冒充源码实现依据的违规条目。",
+              basis: "source",
+              evidence: [{ path: "README.md", startLine: 1, endLine: 2, symbol: "Demo" }],
+            },
+          ],
+          limits: [
+            { text: "第一条无证据的通用常识局限判断。", basis: "general" },
+            { text: "第二条超额的通用常识局限判断。", basis: "general" },
+          ],
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    const badVerdictMsg = badVerdicts.map((e) => e.message).join("\n");
+    expect(badVerdictMsg).toContain('禁止使用 basis="general"');
+    expect(badVerdictMsg).toContain("引用的全是说明文档");
+    expect(badVerdictMsg).toContain("至少需要 2 条基于真实源码实现");
+    expect(badVerdictMsg).toContain('至多允许 1 条 basis="general"');
+
+    // 3) Split submission: submit verdicts referencing relatedTourStep=5 first, then submit a valid 2-step tour ->
+    //    error is blamed on "verdicts" and valid state.draft.tour is NOT lost!
+    const base = fullValidPayload();
+    const verdictsOutOfRange = {
+      ...base.verdicts,
+      strengths: [
+        { ...base.verdicts.strengths[0], relatedTourStep: 5 },
+        base.verdicts.strengths[1],
+      ],
+    };
+    const sub1 = await runTool(tools, "submit_report", { verdicts: verdictsOutOfRange });
+    expect(resultText(sub1)).toContain("校验通过并已暂存");
+
+    const sub2 = await runTool(tools, "submit_report", { ...base, verdicts: undefined });
+    expect(resultText(sub2)).toContain("[verdicts] strengths[1].relatedTourStep=5 超出 tour 步骤总数（共 2 步）");
+    expect(state.draft.tour).toHaveLength(2); // valid tour was preserved!
+
+    // 4) Fix verdicts + submit quickStart pointing at README lines 3-7 (with outer ```toml fence and inner ```)
+    const sub3 = await runTool(tools, "submit_report", {
+      verdicts: base.verdicts,
+      quickStart: {
+        description: "最小配置只需指定服务端地址与本地转发端口：",
+        source: { path: "README.md", startLine: 3, endLine: 7, symbol: "serverAddr" },
+      },
+      finalize: true,
+    });
+    expect(resultText(sub3)).toContain("全部板块校验通过");
+    expect(state.draft.finalized).toBe(true);
+    expect(state.draft.quickStart?.lang).toBe("toml");
+    expect(state.draft.quickStart?.extractedCode).toContain('serverAddr = "203.0.113.10"');
+    expect(state.draft.quickStart?.extractedCode).not.toMatch(/^```toml/);
+
+    // Rendered report upgrades outer fence to ```` (4 backticks) so inner ``` cannot escape, and passes AST safety gate
+    const rendered = renderReportMarkdown(state.draft, {
+      modelLabel: "google/gemini-4-hydrogen",
+      commitSha: "0123456789abcdef0123456789abcdef01234567",
+      ownerRepo: "org/demo",
+      readRanges: state.readRanges,
+    });
+    expect(rendered).toContain("````toml\nserverAddr = \"203.0.113.10\"");
+    expect(rendered).toContain("实际精读 **2 个仓库文件");
+    expect(rendered).toContain("→ 源码 Step 1");
+    expect(rendered).toContain("→ 亮点 1");
+    expect(findRenderedReportIssues(rendered)).toEqual([]);
   });
 });

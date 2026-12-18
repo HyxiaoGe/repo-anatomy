@@ -84,7 +84,7 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
       expect(handle.session.model?.provider).toBe("google");
       expect(handle.session.model?.id).toBe("gemini-4-hydrogen");
 
-      expect(handle.promptVersion).toBe("0.9.0");
+      expect(handle.promptVersion).toBe("1.0.0");
       expect(handle.session.systemPrompt).toContain("合计最多 6 次");
       expect(handle.session.systemPrompt).toContain("最多 11 次");
       expect(handle.session.systemPrompt).not.toContain("{{MAX_SEARCH_CALLS}}");

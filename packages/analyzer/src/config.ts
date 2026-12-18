@@ -100,7 +100,7 @@ export function loadConfig(overrides: Partial<AnalyzerConfig> = {}): AnalyzerCon
       Math.floor(parsePositiveNumber(process.env.ANATOMY_MAX_SEARCH_CALLS, 8)),
     maxReadCalls:
       overrides.maxReadCalls ??
-      Math.floor(parsePositiveNumber(process.env.ANATOMY_MAX_READ_CALLS, 14)),
+      Math.floor(parsePositiveNumber(process.env.ANATOMY_MAX_READ_CALLS, 16)),
     maxCostUsd:
       overrides.maxCostUsd ?? parsePositiveNumber(process.env.ANATOMY_MAX_COST_USD, 1.1),
     dailyCostUsd:
@@ -108,6 +108,6 @@ export function loadConfig(overrides: Partial<AnalyzerConfig> = {}): AnalyzerCon
     timeoutMs:
       overrides.timeoutMs ??
       Math.floor(parsePositiveNumber(process.env.ANATOMY_TIMEOUT_MS, 600_000)),
-    promptVersion: overrides.promptVersion ?? "0.9.0",
+    promptVersion: overrides.promptVersion ?? "1.0.0",
   };
 }

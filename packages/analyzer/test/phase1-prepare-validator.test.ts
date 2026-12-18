@@ -118,6 +118,7 @@ describe("Phase 1: prepareRepo() & validator.ts", () => {
     const validSubmission: SubmitReportArgs = {
       meta: {
         oneLiner: "一个用于演示受控源码导读与校验机制的极简 TypeScript 引擎。",
+        bestFor: "适合需要验证确定性源码引用校验与双层报告结构的开发者。",
         primaryLanguage: "TypeScript",
         domains: ["devtools"],
         difficulty: "beginner",
@@ -128,15 +129,45 @@ describe("Phase 1: prepareRepo() & validator.ts", () => {
       positioning: {
         markdown: "本项目展示最小化的任务启动与调度模型，暂无社区数据。",
       },
-      architecture: {
+      howItWorks: {
         markdown: [
           "核心启动流程如下：",
           "",
           "```mermaid",
           "flowchart TD",
-          '  A["startEngine"] --> B["Scheduler"]',
+          '  A["启动入口"] --> B["核心调度器"]',
           "```",
         ].join("\n"),
+      },
+      verdicts: {
+        strengths: [
+          {
+            text: "启动入口与调度器职责划分清晰，便于独立测试。",
+            basis: "source",
+            evidence: [{ path: "src/engine.ts", startLine: 1, endLine: 3, symbol: "startEngine" }],
+            relatedTourStep: 1,
+          },
+          {
+            text: "调度器运行循环保持无副作用的布尔状态返回。",
+            basis: "source",
+            evidence: [{ path: "src/engine.ts", startLine: 5, endLine: 9, symbol: "Scheduler" }],
+            relatedGem: 1,
+          },
+        ],
+        limits: [
+          {
+            text: "当前调度器仅返回固定布尔值，未实现真实队列优先级。",
+            basis: "source",
+            evidence: [{ path: "src/engine.ts", startLine: 5, endLine: 9, symbol: "Scheduler" }],
+          },
+          {
+            text: "单进程内存示例不适用于跨节点分布式调度场景。",
+            basis: "general",
+          },
+        ],
+      },
+      architecture: {
+        markdown: "核心源码实现在 [[src/engine.ts#L1-L9]] 中。",
       },
       tour: [
         {
@@ -178,6 +209,8 @@ describe("Phase 1: prepareRepo() & validator.ts", () => {
     const draft: ReportDraft = {
       meta: validSubmission.meta,
       positioning: validSubmission.positioning,
+      howItWorks: validSubmission.howItWorks,
+      verdicts: validSubmission.verdicts,
       architecture: validSubmission.architecture,
       tour: validSubmission.tour,
       gems: validSubmission.gems,

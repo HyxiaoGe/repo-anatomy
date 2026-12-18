@@ -173,6 +173,7 @@ async function main(): Promise<void> {
         ownerRepo: prepared.ownerRepo,
         repoLabel,
         generatedAt: analyzedAt,
+        readRanges: handle.state.readRanges,
       });
       const renderIssues = findRenderedReportIssues(reportMd, allowedHosts);
       if (renderIssues.length === 0) {

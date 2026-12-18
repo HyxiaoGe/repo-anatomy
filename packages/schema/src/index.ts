@@ -2,21 +2,26 @@ import { z } from "zod";
 
 export const SECTION_IDS = [
   "positioning",
+  "quickStart",
+  "howItWorks",
+  "verdicts",
+  "comparison",
+  "health",
   "architecture",
   "tour",
   "gems",
-  "comparison",
-  "health",
 ] as const;
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
 export const REQUIRED_SECTION_IDS = [
   "positioning",
+  "howItWorks",
+  "verdicts",
+  "comparison",
   "architecture",
   "tour",
   "gems",
-  "comparison",
 ] as const;
 
 export const EvidenceSchema = z
@@ -108,6 +113,8 @@ export const DIFFICULTY_LABELS = {
  */
 export const RepoMetaSchema = z.object({
   oneLiner: z.string().min(10).max(240),
+  /** Plain-language summary of who/what scenario this project fits best (required on v2 submissions, optional on legacy v1 published meta). */
+  bestFor: z.string().min(10).max(200).optional(),
   primaryLanguage: z.string().min(1),
   domains: z
     .array(DomainTagSchema)
@@ -145,14 +152,62 @@ export const MarkdownSectionSchema = z.object({
 
 export type MarkdownSection = z.infer<typeof MarkdownSectionSchema>;
 
+export const MAX_QUICK_START_LINES = 35;
+
+/**
+ * Model submits only a 1-sentence description and an Evidence pointer; the engine extracts
+ * the exact lines verbatim from the repository so the model cannot hallucinate outdated syntax.
+ */
+export const QuickStartSubmissionSchema = z.object({
+  description: z.string().min(10).max(300),
+  lang: z
+    .string()
+    .max(24)
+    .regex(/^[A-Za-z0-9_+-]*$/, "lang must be an alphanumeric language identifier")
+    .optional(),
+  source: EvidenceSchema.refine((e) => e.endLine - e.startLine + 1 <= MAX_QUICK_START_LINES, {
+    message: `quickStart 引用行数不能超过 ${MAX_QUICK_START_LINES} 行`,
+  }),
+});
+
+export type QuickStartSubmission = z.infer<typeof QuickStartSubmissionSchema>;
+
+export interface QuickStartDraft extends QuickStartSubmission {
+  /** Exact source/config lines extracted verbatim from the cloned repository. */
+  extractedCode: string;
+}
+
+export const VERDICT_BASES = ["source", "docs", "general"] as const;
+export type VerdictBasis = (typeof VERDICT_BASES)[number];
+
+export const VerdictEntrySchema = z.object({
+  text: z.string().min(12).max(400),
+  basis: z.enum(VERDICT_BASES),
+  evidence: z.array(EvidenceSchema).optional(),
+  relatedTourStep: z.number().int().positive().optional(),
+  relatedGem: z.number().int().positive().optional(),
+});
+
+export type VerdictEntry = z.infer<typeof VerdictEntrySchema>;
+
+export const VerdictsSectionSchema = z.object({
+  strengths: z.array(VerdictEntrySchema).min(2).max(4),
+  limits: z.array(VerdictEntrySchema).min(2).max(4),
+});
+
+export type VerdictsSection = z.infer<typeof VerdictsSectionSchema>;
+
 export const SubmitReportArgsSchema = z.object({
   meta: RepoMetaSchema.optional(),
   positioning: MarkdownSectionSchema.optional(),
+  quickStart: QuickStartSubmissionSchema.nullable().optional(),
+  howItWorks: MarkdownSectionSchema.optional(),
+  verdicts: VerdictsSectionSchema.optional(),
+  comparison: MarkdownSectionSchema.optional(),
+  health: MarkdownSectionSchema.optional(),
   architecture: MarkdownSectionSchema.optional(),
   tour: z.array(TourStepSchema).min(2).max(8).optional(),
   gems: z.array(EngineeringGemSchema).length(3).optional(),
-  comparison: MarkdownSectionSchema.optional(),
-  health: MarkdownSectionSchema.optional(),
   finalize: z.boolean().default(false),
 });
 
@@ -161,11 +216,14 @@ export type SubmitReportArgs = z.infer<typeof SubmitReportArgsSchema>;
 export interface ReportDraft {
   meta?: RepoMeta;
   positioning?: MarkdownSection;
+  quickStart?: QuickStartDraft;
+  howItWorks?: MarkdownSection;
+  verdicts?: VerdictsSection;
+  comparison?: MarkdownSection;
+  health?: MarkdownSection;
   architecture?: MarkdownSection;
   tour?: TourStep[];
   gems?: EngineeringGem[];
-  comparison?: MarkdownSection;
-  health?: MarkdownSection;
   finalized: boolean;
 }
 

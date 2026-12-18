@@ -6,6 +6,7 @@ import {
   type Evidence,
   type ReportDraft,
   type SubmitReportArgs,
+  type VerdictEntry,
 } from "@repo-anatomy/schema";
 import { JSDOM } from "jsdom";
 import {
@@ -482,6 +483,154 @@ async function resolveCompetitorStatus(
   return result;
 }
 
+function containsInlineCitation(markdown: string): boolean {
+  CITATION_REGEX.lastIndex = 0;
+  return CITATION_REGEX.test(markdown);
+}
+
+/** True for prose documentation files (README, docs/*, *.md/*.rst/*.txt) as opposed to source/config implementation files. */
+export function isProseDocPath(relPath: string): boolean {
+  const norm = normalizeRepoRelPath(relPath).toLowerCase();
+  const base = posix.basename(norm);
+  if (
+    base.startsWith("readme") ||
+    base.startsWith("license") ||
+    base.startsWith("changelog") ||
+    base.startsWith("contributing") ||
+    norm.endsWith(".md") ||
+    norm.endsWith(".mdx") ||
+    norm.endsWith(".rst") ||
+    norm.endsWith(".txt") ||
+    norm.endsWith(".adoc")
+  ) {
+    return true;
+  }
+  const segs = norm.split("/");
+  return segs[0] === "docs" || segs[0] === "doc";
+}
+
+function validateVerdictEntries(
+  kind: "strengths" | "limits",
+  entries: VerdictEntry[],
+  options: ValidationOptions,
+  errors: ValidationErrorItem[],
+): void {
+  const section = "verdicts";
+  let sourceCount = 0;
+  let generalCount = 0;
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+    const label = `${kind}[${i + 1}]`;
+    validatePlainText(section, `${label}.text`, entry.text, errors);
+    if (containsInlineCitation(entry.text) || findMalformedCitations(entry.text).length > 0) {
+      errors.push({
+        section,
+        message: `${label}.text 是面向速览读者的白话结论，请勿在正文中写 [[path#L...]] 引用；证据请填在 ${label}.evidence 字段`,
+      });
+    }
+
+    if (entry.basis === "general") {
+      generalCount += 1;
+      if (kind === "strengths") {
+        errors.push({
+          section,
+          message: `${label}（真本事）禁止使用 basis="general" 经验判断，必须提供源码（source）或仓库文档/配置（docs）行级证据`,
+        });
+      }
+      if (entry.evidence && entry.evidence.length > 0) {
+        errors.push({
+          section,
+          message: `${label} 标记为 basis="general"（经验判断）时不应附带 evidence；若有源码或文档依据请改为 "source" 或 "docs"`,
+        });
+      }
+      continue;
+    }
+
+    const evList = entry.evidence ?? [];
+    if (evList.length === 0) {
+      errors.push({
+        section,
+        message: `${label} 标记为 basis="${entry.basis}" 时必须提供至少 1 条行级 evidence`,
+      });
+      continue;
+    }
+
+    for (const ev of evList) {
+      validateEvidenceItem(section, ev, options.repoRoot, options.readRanges, errors);
+    }
+
+    if (entry.basis === "source") {
+      sourceCount += 1;
+      const hasNonDocFile = evList.some((ev) => !isProseDocPath(ev.path));
+      if (!hasNonDocFile) {
+        errors.push({
+          section,
+          message: `${label} 标记为 basis="source"，但引用的全是说明文档（${evList.map((e) => e.path).join(", ")}）；请引用真实源码文件，或将 basis 改为 "docs"`,
+        });
+      }
+    }
+  }
+
+  if (kind === "strengths" && sourceCount < 2) {
+    errors.push({
+      section,
+      message: `verdicts.strengths 至少需要 2 条基于真实源码实现的判断（basis="source"，当前为 ${sourceCount} 条）`,
+    });
+  }
+  if (kind === "limits" && generalCount > 1) {
+    errors.push({
+      section,
+      message: `verdicts.limits 至多允许 1 条 basis="general" 通用经验判断（当前为 ${generalCount} 条），其余局限必须提供源码或文档依据`,
+    });
+  }
+}
+
+function validateVerdictCrossLinks(
+  verdicts: NonNullable<ReportDraft["verdicts"]>,
+  draft: ReportDraft,
+  isFinalizing: boolean,
+  errors: ValidationErrorItem[],
+): void {
+  const all: Array<{ label: string; entry: VerdictEntry }> = [
+    ...verdicts.strengths.map((entry, i) => ({ label: `strengths[${i + 1}]`, entry })),
+    ...verdicts.limits.map((entry, i) => ({ label: `limits[${i + 1}]`, entry })),
+  ];
+
+  for (const { label, entry } of all) {
+    if (entry.relatedTourStep !== undefined) {
+      if (draft.tour) {
+        if (entry.relatedTourStep > draft.tour.length) {
+          errors.push({
+            section: "verdicts",
+            message: `${label}.relatedTourStep=${entry.relatedTourStep} 超出 tour 步骤总数（共 ${draft.tour.length} 步）`,
+          });
+        }
+      } else if (isFinalizing) {
+        errors.push({
+          section: "verdicts",
+          message: `${label} 引用了 relatedTourStep=${entry.relatedTourStep}，但 tour 板块尚未提交`,
+        });
+      }
+    }
+
+    if (entry.relatedGem !== undefined) {
+      const maxGems = draft.gems ? draft.gems.length : 3;
+      if (entry.relatedGem > maxGems) {
+        errors.push({
+          section: "verdicts",
+          message: `${label}.relatedGem=${entry.relatedGem} 超出 gems 数量上限（共 ${maxGems} 项）`,
+        });
+      } else if (!draft.gems && isFinalizing) {
+        errors.push({
+          section: "verdicts",
+          message: `${label} 引用了 relatedGem=${entry.relatedGem}，但 gems 板块尚未提交`,
+        });
+      }
+    }
+  }
+}
+
 /**
  * Validates newly submitted sections (and full completeness when finalize=true).
  * Returns exact per-section error items so the agent only fixes failing sections.
@@ -499,6 +648,14 @@ export async function validateReportSubmission(
     // domains are fixed tag ids (schema enum), so only the free-text fields need checking.
     validatePlainText("meta", "oneLiner", meta.oneLiner, errors);
     validatePlainText("meta", "primaryLanguage", meta.primaryLanguage, errors);
+    if (!meta.bestFor || meta.bestFor.trim().length < 10) {
+      errors.push({
+        section: "meta",
+        message: "meta.bestFor 必填（至少 10 个字符，一句话说明最适合谁或什么场景使用）",
+      });
+    } else {
+      validatePlainText("meta", "bestFor", meta.bestFor, errors);
+    }
 
     for (const ep of submission.meta.coreEntrypoints) {
       const resolved = resolveCitedFile(options.repoRoot, ep);
@@ -533,30 +690,69 @@ export async function validateReportSubmission(
     }
   }
 
-  const markdownSections: Array<[string, string | undefined]> = [
+  const overviewPlainSections: Array<[string, string | undefined]> = [
     ["positioning", submission.positioning?.markdown],
+    ["howItWorks", submission.howItWorks?.markdown],
+  ];
+
+  for (const [secName, md] of overviewPlainSections) {
+    if (!md) continue;
+    for (const bad of findMalformedCitations(md)) {
+      errors.push({
+        section: secName,
+        message: `速览板块（${secName}）请勿使用 [[...]] 引用语法：${bad}`,
+      });
+    }
+    if (containsInlineCitation(md)) {
+      errors.push({
+        section: secName,
+        message: `速览板块（${secName}）面向快速了解项目的读者，请勿在正文中嵌入 [[path#L...]] 源码行号引用；源码证据请放进 verdicts.evidence 或源码解读板块（architecture / tour / gems）`,
+      });
+    }
+    validateOutputSafety(secName, md, allowedHosts, errors);
+    await validateMermaidBlocks(secName, md, errors);
+  }
+
+  if (submission.howItWorks) {
+    const hasMermaid = extractMermaidNodes(submission.howItWorks.markdown).some(
+      (n) => n.lang === "mermaid",
+    );
+    if (!hasMermaid) {
+      errors.push({
+        section: "howItWorks",
+        message: "howItWorks 板块必须包含至少 1 张概念级 ```mermaid 工作原理图",
+      });
+    }
+  }
+
+  if (submission.quickStart) {
+    const qs = submission.quickStart;
+    validatePlainText("quickStart", "description", qs.description, errors);
+    if (containsInlineCitation(qs.description) || findMalformedCitations(qs.description).length > 0) {
+      errors.push({
+        section: "quickStart",
+        message: "quickStart.description 是白话说明，请勿包含 [[...]] 引用（行号已在 quickStart.source 中指定）",
+      });
+    }
+    validateEvidenceItem("quickStart", qs.source, options.repoRoot, options.readRanges, errors);
+  }
+
+  if (submission.verdicts) {
+    validateVerdictEntries("strengths", submission.verdicts.strengths, options, errors);
+    validateVerdictEntries("limits", submission.verdicts.limits, options, errors);
+  }
+
+  const codeAndComparisonSections: Array<[string, string | undefined]> = [
     ["architecture", submission.architecture?.markdown],
     ["comparison", submission.comparison?.markdown],
     ["health", submission.health?.markdown],
   ];
 
-  for (const [secName, md] of markdownSections) {
+  for (const [secName, md] of codeAndComparisonSections) {
     if (!md) continue;
     validateInlineCitations(secName, md, options.repoRoot, options.readRanges, errors);
     validateOutputSafety(secName, md, allowedHosts, errors);
     await validateMermaidBlocks(secName, md, errors);
-  }
-
-  if (submission.architecture) {
-    const hasMermaid = extractMermaidNodes(submission.architecture.markdown).some(
-      (n) => n.lang === "mermaid",
-    );
-    if (!hasMermaid) {
-      errors.push({
-        section: "architecture",
-        message: "architecture 板块必须包含至少 1 张 ```mermaid 代码块图表",
-      });
-    }
   }
 
   if (submission.tour) {
@@ -604,13 +800,28 @@ export async function validateReportSubmission(
     );
   }
 
+  // Cross-check verdicts.relatedTourStep / relatedGem against merged draft; always blame "verdicts"
+  // so valid tour/gems submissions in the same batch are never rolled back.
+  if (
+    draft.verdicts &&
+    (submission.verdicts || submission.tour || submission.gems || submission.finalize)
+  ) {
+    validateVerdictCrossLinks(draft.verdicts, draft, Boolean(submission.finalize), errors);
+  }
+
   if (submission.finalize) {
-    if (!draft.meta) errors.push({ section: "meta", message: "缺少 meta 元数据" });
+    if (!draft.meta) {
+      errors.push({ section: "meta", message: "缺少 meta 元数据" });
+    } else if (!draft.meta.bestFor || draft.meta.bestFor.trim().length < 10) {
+      errors.push({ section: "meta", message: "缺少 meta.bestFor 适用场景说明" });
+    }
     if (!draft.positioning) errors.push({ section: "positioning", message: "缺少 positioning 板块" });
-    if (!draft.architecture) errors.push({ section: "architecture", message: "缺少 architecture 板块" });
-    if (!draft.tour) errors.push({ section: "tour", message: "缺少 tour 板块" });
-    if (!draft.gems) errors.push({ section: "gems", message: "缺少 gems 板块（需正好 3 项）" });
-    if (!draft.comparison) errors.push({ section: "comparison", message: "缺少 comparison 板块" });
+    if (!draft.howItWorks) errors.push({ section: "howItWorks", message: "缺少 howItWorks 工作原理板块" });
+    if (!draft.verdicts) errors.push({ section: "verdicts", message: "缺少 verdicts 真本事与局限判断板块" });
+    if (!draft.comparison) errors.push({ section: "comparison", message: "缺少 comparison 同类对比板块" });
+    if (!draft.architecture) errors.push({ section: "architecture", message: "缺少 architecture 源码架构映射板块" });
+    if (!draft.tour) errors.push({ section: "tour", message: "缺少 tour 源码阅读路线板块" });
+    if (!draft.gems) errors.push({ section: "gems", message: "缺少 gems 工程亮点板块（需正好 3 项）" });
   }
 
   return errors;
