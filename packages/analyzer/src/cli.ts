@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 import { mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { checkDailyBudget, spentOnDate } from "./budget.js";
 import { loadConfig } from "./config.js";
 import { prepareRepo } from "./prepare.js";
 import { findRenderedReportIssues, renderReportMarkdown } from "./render.js";
 import { createHardenedSession } from "./session.js";
+
+/** Where runs are recorded; the daily budget is computed from the runs saved here. */
+const RUNS_ROOT = () => resolve(process.cwd(), ".anatomy-runs");
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
@@ -32,6 +36,10 @@ async function main(): Promise<void> {
     console.log("Max tool calls:", config.maxToolCalls);
     console.log("Max cost USD:", config.maxCostUsd);
     console.log("Daily cost USD:", config.dailyCostUsd);
+    console.log(
+      "Spent today (UTC):",
+      `$${spentOnDate(RUNS_ROOT(), new Date().toISOString().slice(0, 10)).toFixed(4)}`,
+    );
     console.log("GEMINI_API_KEY configured:", Boolean(config.apiKey));
     console.log(
       "GITHUB_TOKEN configured:",
@@ -49,6 +57,12 @@ async function main(): Promise<void> {
     }
 
     const config = loadConfig();
+    const budget = checkDailyBudget(RUNS_ROOT(), new Date(), config.maxCostUsd, config.dailyCostUsd);
+    if (!budget.ok) {
+      console.error(`[repo-anatomy] ${budget.message}`);
+      process.exitCode = 2;
+      return;
+    }
     console.log(`[repo-anatomy] Preparing repository (safe shallow clone): ${target}...`);
     const prepared = await prepareRepo(target);
     for (const warning of prepared.warnings) {
@@ -70,7 +84,7 @@ async function main(): Promise<void> {
     const timestamp = analyzedAt.toISOString().replace(/[:.]/g, "-");
     const repoLabel = prepared.ownerRepo ?? basename(resolve(target));
     const slug = prepared.ownerRepo ? prepared.ownerRepo.replace("/", "__") : repoLabel;
-    const defaultOutDir = resolve(process.cwd(), ".anatomy-runs", `${timestamp}-${slug}`);
+    const defaultOutDir = resolve(RUNS_ROOT(), `${timestamp}-${slug}`);
     const outDir =
       outFlagIdx !== -1 && args[outFlagIdx + 1]
         ? resolve(args[outFlagIdx + 1])
