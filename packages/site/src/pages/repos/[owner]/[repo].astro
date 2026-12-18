@@ -353,7 +353,11 @@ const breadcrumbJsonLd = JSON.stringify({
   )}
 
   <script>
+    import { initCodePeek } from "../../../lib/code-peek";
+
     type TabId = "overview" | "code";
+
+    initCodePeek();
 
     const bar = document.querySelector<HTMLElement>(".progress span");
     const layout = document.querySelector<HTMLElement>(".report-layout");

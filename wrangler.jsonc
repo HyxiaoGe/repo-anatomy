@@ -1,15 +1,17 @@
-// Cloudflare Workers static-assets deployment of the Astro site (packages/site).
-// Workers Builds runs `pnpm site:build`, then `npx wrangler deploy` uploads packages/site/dist.
-// "name" must match the Worker name in the Cloudflare dashboard.
+// Cloudflare Workers deployment of the Astro site (packages/site) + /api/code edge snippet proxy.
+// Workers Builds runs `pnpm site:build`, then `npx wrangler deploy` uploads packages/site/dist and worker/index.ts.
+// Optional secret: `npx wrangler secret put GITHUB_TOKEN` attaches an auth token to upstream GitHub fetches.
 {
   "name": "repo-anatomy",
+  "main": "./packages/site/worker/index.ts",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./packages/site/dist",
-    // Serve the site's 404.html (packages/site/src/pages/404.astro) for unknown paths.
-    "not_found_handling": "404-page"
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    // Static pages, assets, _redirects and 404.html stay on the zero-cost Static Assets path;
+    // the Worker script only runs for /api/* requests.
+    "run_worker_first": ["/api/*"]
   },
-  // Required by `wrangler preview`, which Workers Builds runs for pull-request branches. Empty: previews
-  // use the same assets and settings as production (assets stay at the top level).
   "previews": {}
 }

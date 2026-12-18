@@ -298,6 +298,9 @@ importers:
       mermaid:
         specifier: 12.4.1
         version: 12.4.1
+      prismjs:
+        specifier: 1.30.0
+        version: 1.30.0
       rehype-sanitize:
         specifier: ^6.0.0
         version: 6.0.0

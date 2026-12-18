@@ -298,7 +298,7 @@ function buildVerdictMetaElement(
         },
         {
           type: "element",
-          tagName: "span",
+          tagName: "div",
           properties: { className: ["verdict-cites"] },
           children: trimEdgeWhitespace(rest),
         },
@@ -539,6 +539,49 @@ function linkVerifiedRepoMentions(
 }
 
 /**
+ * Attaches `data-symbol` to commit-pinned `<a class="cite">` links that are immediately followed
+ * by `（<code>symbol</code>）` in rendered evidence lists, so the inline Code Peek viewer can
+ * highlight the exact cited identifier line.
+ */
+function annotateCitationSymbols(nodes: RootContent[]): void {
+  const visitChildren = (children: Array<RootContent | ElementContent>) => {
+    for (let i = 0; i < children.length; i++) {
+      const node = children[i];
+      if (node.type !== "element") continue;
+
+      const classes = Array.isArray(node.properties?.className)
+        ? node.properties.className.map(String)
+        : [];
+      if (node.tagName === "a" && classes.includes("cite")) {
+        const c1 = children[i + 1];
+        const c2 = children[i + 2];
+        const c3 = children[i + 3];
+        if (
+          c1?.type === "text" &&
+          /^\s*[（(]$/.test(c1.value) &&
+          c2?.type === "element" &&
+          c2.tagName === "code" &&
+          c2.children.length === 1 &&
+          c2.children[0].type === "text" &&
+          c3?.type === "text" &&
+          /^[）)]/.test(c3.value)
+        ) {
+          const sym = c2.children[0].value.trim();
+          if (sym.length > 0) {
+            node.properties = { ...node.properties, "data-symbol": sym };
+          }
+        }
+        continue;
+      }
+
+      visitChildren(node.children);
+    }
+  };
+
+  visitChildren(nodes);
+}
+
+/**
  * Gives h2/h3 stable ids (sec-1, sec-1-2) for the outline sidebar, splits the section number or
  * Step/亮点 prefix into its own span for styling, marks commit-pinned source links as citations,
  * links verified competitor `owner/repo` mentions, and splits dual-layer reports into Overview + Code tabs.
@@ -616,6 +659,7 @@ function rehypeOutline(outline: Outline, options?: RenderMarkdownOptions) {
       visitNode(child, layer);
     });
 
+    annotateCitationSymbols(tree.children);
     linkVerifiedRepoMentions(tree.children, options);
 
     if (isDual) {

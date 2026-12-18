@@ -1002,10 +1002,21 @@ a.title-owner-link:hover {
 }
 
 .prose a.cite::before {
-  content: "↗";
-  font-size: 0.72em;
+  content: "⌄";
+  font-size: 0.78em;
   color: var(--accent);
-  opacity: 0.8;
+  opacity: 0.85;
+  transition: transform 0.15s ease;
+}
+
+.prose a.cite.is-peeking {
+  border-color: var(--accent);
+  background: rgba(34, 211, 238, 0.16);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.24);
+}
+
+.prose a.cite.is-peeking::before {
+  transform: rotate(180deg);
 }
 
 .prose a.cite code {
@@ -1538,6 +1549,228 @@ a.verdict-jump:hover {
   color: var(--accent);
   border-color: var(--accent-border);
   background: var(--accent-soft);
+}
+
+/* ---------- Inline Code Peek viewer & Prism dark tokens ---------- */
+.code-peek {
+  margin: 10px 0 16px;
+  border: 1px solid rgba(34, 211, 238, 0.32);
+  border-radius: 10px;
+  background: var(--code-bg);
+  overflow: hidden;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+}
+
+details.verdict-evidence .code-peek {
+  margin: 8px 0 2px;
+}
+
+.code-peek-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.06);
+  font-family: var(--mono);
+  font-size: 0.75rem;
+}
+
+.code-peek-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-width: 0;
+}
+
+.code-peek .code-peek-path {
+  font-size: 0.78rem;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.code-peek-range {
+  color: var(--accent);
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(34, 211, 238, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.24);
+}
+
+.code-peek-sha {
+  color: var(--text-subtle);
+}
+
+.code-peek-sym {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--amber);
+  padding: 1px 7px;
+  border-radius: 5px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+}
+
+.code-peek .code-peek-sym code {
+  font-size: 0.75rem;
+  color: #fde68a;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.code-peek-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.code-peek-gh {
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.code-peek-gh:hover {
+  color: #67e8f9;
+  text-decoration: underline;
+}
+
+.code-peek-close {
+  font-family: var(--mono);
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.code-peek-close:hover {
+  color: var(--text);
+  border-color: var(--accent-border);
+}
+
+/* Cap height to ~20 lines so 50+ line snippets scroll internally without pushing the article far down */
+.code-peek-body {
+  max-height: 27rem;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 0.81rem;
+  line-height: 1.35rem;
+  color: #e2e8f0;
+  tab-size: 4;
+}
+
+.code-peek-status {
+  padding: 14px 16px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.code-peek-status.is-error {
+  color: var(--amber);
+}
+
+.code-peek-lines {
+  display: block;
+  min-width: max-content;
+  width: 100%;
+  padding: 8px 0;
+}
+
+.code-line {
+  display: flex;
+  align-items: baseline;
+  padding: 0 14px 0 0;
+  border-left: 2px solid transparent;
+}
+
+.code-line:hover {
+  background: rgba(148, 163, 184, 0.05);
+}
+
+.code-line.is-hit {
+  background: rgba(251, 191, 36, 0.11);
+  border-left-color: var(--amber);
+}
+
+.code-ln {
+  flex: none;
+  width: var(--ln-w, 5ch);
+  padding: 0 10px 0 8px;
+  text-align: right;
+  color: var(--text-subtle);
+  user-select: none;
+  opacity: 0.75;
+}
+
+.code-line.is-hit .code-ln {
+  color: var(--amber);
+  opacity: 1;
+  font-weight: 600;
+}
+
+.code-src {
+  white-space: pre;
+}
+
+/* Prism syntax highlighting palette matched to the dark terminal theme */
+.code-src .token.comment,
+.code-src .token.prolog,
+.code-src .token.doctype,
+.code-src .token.cdata {
+  color: #64748b;
+  font-style: italic;
+}
+
+.code-src .token.punctuation {
+  color: #94a3b8;
+}
+
+.code-src .token.keyword,
+.code-src .token.tag,
+.code-src .token.boolean,
+.code-src .token.constant,
+.code-src .token.symbol {
+  color: #c084fc;
+}
+
+.code-src .token.function,
+.code-src .token.class-name,
+.code-src .token.builtin {
+  color: #38bdf8;
+}
+
+.code-src .token.string,
+.code-src .token.char,
+.code-src .token.attr-value,
+.code-src .token.regex {
+  color: #34d399;
+}
+
+.code-src .token.number,
+.code-src .token.attr-name,
+.code-src .token.variable {
+  color: #fbbf24;
+}
+
+.code-src .token.operator,
+.code-src .token.entity,
+.code-src .token.url {
+  color: #7dd3fc;
 }
 
 /* ---------- 404 ---------- */
