@@ -2,7 +2,8 @@ import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "astro/config";
 
 export default defineConfig({
-  site: "https://repo-anatomy.pages.dev",
+  // Public URL of the deployed site (Cloudflare Workers); RSS and llms.txt build absolute links from it.
+  site: "https://repo-anatomy.hyxiao97.workers.dev",
   output: "static",
   build: {
     format: "directory",

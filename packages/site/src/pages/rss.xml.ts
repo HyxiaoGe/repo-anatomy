@@ -11,7 +11,9 @@ function escapeXml(value: string): string {
 }
 
 export const GET: APIRoute = async ({ site }) => {
-  const baseUrl = (site?.toString() ?? "https://repo-anatomy.pages.dev").replace(/\/$/, "");
+  // One source of truth for the domain: astro.config.mjs `site`.
+  if (!site) throw new Error("Set `site` in astro.config.mjs; feeds need absolute URLs");
+  const baseUrl = site.toString().replace(/\/$/, "");
   const repos = await loadAllRepos();
 
   const items = repos

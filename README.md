@@ -2,6 +2,8 @@
 
 > 热门开源项目源码导读 — 受代码级硬约束控制的开源项目源码分析引擎与导读图鉴。
 
+在线阅读：https://repo-anatomy.hyxiao97.workers.dev
+
 ## Quickstart (Phase 0)
 
 1. 要求 **Node.js ≥ 22.19** 与 **pnpm**。
