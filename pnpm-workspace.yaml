@@ -4,3 +4,6 @@ packages:
 allowBuilds:
   esbuild: true
   protobufjs: true
+  # Astro pulls in sharp for image optimization, which the site does not use; its prebuilt
+  # binaries come from optional dependencies, so its install script is not needed.
+  sharp: false
