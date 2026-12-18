@@ -18,6 +18,7 @@ import {
   ALLOWED_TOOL_NAMES,
   createAnatomyTools,
   recordValidationFailure,
+  type AllowedToolName,
   type ToolSuiteState,
 } from "./tools/index.js";
 import type { ValidationOptions } from "./validator.js";
@@ -43,13 +44,28 @@ export interface HardenedSessionHandle {
   dispose: () => void;
 }
 
+function activeToolsForBudget(
+  state: Pick<ToolSuiteState, "searchCalls" | "readCalls">,
+  config: Pick<AnalyzerConfig, "maxSearchCalls" | "maxReadCalls">,
+): AllowedToolName[] {
+  const active: AllowedToolName[] = [];
+  if (state.searchCalls < config.maxSearchCalls) {
+    active.push("repo_tree", "repo_search");
+  }
+  if (state.readCalls < config.maxReadCalls) {
+    active.push("repo_read");
+  }
+  active.push("submit_report");
+  return active;
+}
+
 /**
  * Builds the runtime guardrail extension enforcing tool budgets, repair limits (including
  * Pi pre-execution schema failures), real-time USD cost caps, and single finalization nudge.
  */
 export function createGuardrailExtension(
   state: ToolSuiteState,
-  config: Pick<AnalyzerConfig, "maxToolCalls" | "maxCostUsd">,
+  config: Pick<AnalyzerConfig, "maxSearchCalls" | "maxReadCalls" | "maxCostUsd">,
   sessionBox: { current?: Pick<AgentSession, "setActiveToolsByName" | "abort"> },
 ): ExtensionFactory {
   let nudgedOnce = false;
@@ -63,17 +79,35 @@ export function createGuardrailExtension(
           reason: `已达到最大修复次数上限（${state.maxRepairAttempts} 次），会话已终止。`,
         };
       }
-      if (event.toolName !== "submit_report") {
-        if (state.explorationCalls >= config.maxToolCalls) {
-          sessionBox.current?.setActiveToolsByName(["submit_report"]);
+      if (event.toolName === "repo_tree" || event.toolName === "repo_search") {
+        if (state.searchCalls >= config.maxSearchCalls) {
+          sessionBox.current?.setActiveToolsByName(activeToolsForBudget(state, config));
+          const readLeft = Math.max(0, config.maxReadCalls - state.readCalls);
           return {
             block: true,
-            reason: `探索预算已用完（上限 ${config.maxToolCalls} 次），请立即调用 submit_report 提交报告。`,
+            reason:
+              readLeft > 0
+                ? `寻路预算（repo_tree / repo_search）已用完（上限 ${config.maxSearchCalls} 次）；仍可使用 repo_read 精读源码（剩余 ${readLeft} 次），或调用 submit_report 提交报告。`
+                : `寻路与精读预算均已用完，请立即调用 submit_report 提交报告。`,
           };
         }
+        state.searchCalls += 1;
         state.explorationCalls += 1;
-        if (state.explorationCalls >= config.maxToolCalls) {
-          sessionBox.current?.setActiveToolsByName(["submit_report"]);
+        if (state.searchCalls >= config.maxSearchCalls) {
+          sessionBox.current?.setActiveToolsByName(activeToolsForBudget(state, config));
+        }
+      } else if (event.toolName === "repo_read") {
+        if (state.readCalls >= config.maxReadCalls) {
+          sessionBox.current?.setActiveToolsByName(activeToolsForBudget(state, config));
+          return {
+            block: true,
+            reason: `源码精读预算（repo_read）已用完（上限 ${config.maxReadCalls} 次），请立即基于已读取源码调用 submit_report 提交报告。`,
+          };
+        }
+        state.readCalls += 1;
+        state.explorationCalls += 1;
+        if (state.readCalls >= config.maxReadCalls) {
+          sessionBox.current?.setActiveToolsByName(activeToolsForBudget(state, config));
         }
       }
       return undefined;
@@ -204,8 +238,11 @@ export async function createHardenedSession(
   const state: ToolSuiteState = {
     readRanges: [],
     draft: { finalized: false },
+    searchCalls: 0,
+    maxSearchCalls: config.maxSearchCalls,
+    readCalls: 0,
+    maxReadCalls: config.maxReadCalls,
     explorationCalls: 0,
-    maxToolCalls: config.maxToolCalls,
     validationFailures: 0,
     maxRepairAttempts: 2,
     validationExhausted: false,
@@ -233,7 +270,8 @@ export async function createHardenedSession(
     options.systemPrompt ?? readFileSync(DEFAULT_SYSTEM_PROMPT_PATH, "utf8");
   const domainTagList = DOMAIN_TAGS.map((t) => `- \`${t.id}\`：${t.label}（${t.hint}）`).join("\n");
   const systemPrompt = rawPrompt
-    .replaceAll("{{MAX_TOOL_CALLS}}", String(config.maxToolCalls))
+    .replaceAll("{{MAX_SEARCH_CALLS}}", String(config.maxSearchCalls))
+    .replaceAll("{{MAX_READ_CALLS}}", String(config.maxReadCalls))
     .replaceAll("{{DOMAIN_TAGS}}", domainTagList);
 
   const resourceLoader = new DefaultResourceLoader({

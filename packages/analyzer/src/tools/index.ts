@@ -59,8 +59,11 @@ export interface SubmitAttempt {
 export interface ToolSuiteState {
   readRanges: ReadRangeRecord[];
   draft: ReportDraft;
+  searchCalls: number;
+  maxSearchCalls: number;
+  readCalls: number;
+  maxReadCalls: number;
   explorationCalls: number;
-  maxToolCalls: number;
   validationFailures: number;
   maxRepairAttempts: number;
   validationExhausted: boolean;
@@ -125,10 +128,14 @@ function asPiParameters(schema: z.ZodType): ToolDefinition["parameters"] {
   return z.toJSONSchema(schema) as unknown as ToolDefinition["parameters"];
 }
 
-function appendBudgetNotice(text: string, state: ToolSuiteState): string {
-  const remaining = Math.max(0, state.maxToolCalls - state.explorationCalls);
-  if (remaining <= 2) {
-    return `${text}\n\n[预算提示] 剩余探索次数：${remaining}，请准备调用 submit_report 收尾。`;
+function appendBudgetNotice(text: string, state: ToolSuiteState, pool: "search" | "read"): string {
+  const remainingSearch = Math.max(0, state.maxSearchCalls - state.searchCalls);
+  const remainingRead = Math.max(0, state.maxReadCalls - state.readCalls);
+  if (pool === "search" && remainingSearch <= 2) {
+    return `${text}\n\n[预算提示] 剩余寻路次数（repo_tree / repo_search）：${remainingSearch}（剩余精读次数 repo_read：${remainingRead}），请尽快转向核心源码精读或准备提交。`;
+  }
+  if (pool === "read" && remainingRead <= 2) {
+    return `${text}\n\n[预算提示] 剩余源码精读次数（repo_read）：${remainingRead}，请准备调用 submit_report 收尾。`;
   }
   return text;
 }
@@ -331,7 +338,7 @@ export function createAnatomyTools(
       const { path: relPath, maxDepth } = RepoTreeArgsSchema.parse(rawParams ?? {});
       const { text, count } = executeRepoTree(canonicalRoot, relPath, maxDepth);
       return {
-        content: [{ type: "text", text: appendBudgetNotice(text, state) }],
+        content: [{ type: "text", text: appendBudgetNotice(text, state, "search") }],
         details: { count },
       };
     },
@@ -347,7 +354,7 @@ export function createAnatomyTools(
       const { pattern, path: relPath } = RepoSearchArgsSchema.parse(rawParams ?? {});
       const text = await executeRepoSearch(canonicalRoot, pattern, relPath);
       return {
-        content: [{ type: "text", text: appendBudgetNotice(text, state) }],
+        content: [{ type: "text", text: appendBudgetNotice(text, state, "search") }],
         details: {},
       };
     },
@@ -404,7 +411,7 @@ export function createAnatomyTools(
         : "";
       const header = `# ${canonicalRel} (lines ${effectiveStart}-${effectiveEnd} of ${allLines.length}${capSuffix})\n`;
       return {
-        content: [{ type: "text", text: appendBudgetNotice(header + numbered, state) }],
+        content: [{ type: "text", text: appendBudgetNotice(header + numbered, state, "read") }],
         details: { path: canonicalRel, startLine: effectiveStart, endLine: effectiveEnd, cappedByBytes },
       };
     },

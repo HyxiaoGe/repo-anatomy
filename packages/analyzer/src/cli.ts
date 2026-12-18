@@ -33,7 +33,8 @@ async function main(): Promise<void> {
     console.log("Profile:", config.profile);
     console.log("Model:", config.modelId);
     console.log("Thinking level:", config.thinkingLevel);
-    console.log("Max tool calls:", config.maxToolCalls);
+    console.log("Max search calls (tree/search):", config.maxSearchCalls);
+    console.log("Max read calls (repo_read):", config.maxReadCalls);
     console.log("Max cost USD:", config.maxCostUsd);
     console.log("Daily cost USD:", config.dailyCostUsd);
     console.log(
@@ -120,6 +121,8 @@ async function main(): Promise<void> {
       const {
         usage,
         draft,
+        searchCalls,
+        readCalls,
         explorationCalls,
         validationFailures,
         validationWarnings,
@@ -154,6 +157,10 @@ async function main(): Promise<void> {
             commitSha: prepared.commitSha,
             model: `${config.provider}/${config.modelId}`,
             promptVersion: handle.promptVersion,
+            searchCalls,
+            maxSearchCalls: config.maxSearchCalls,
+            readCalls,
+            maxReadCalls: config.maxReadCalls,
             explorationCalls,
             validationFailures,
             usage,
@@ -180,7 +187,7 @@ async function main(): Promise<void> {
       }
 
       console.log(
-        `[repo-anatomy] Done. Exploration: ${explorationCalls}/${config.maxToolCalls}, Validation failures: ${validationFailures}, Finalized: ${draft.finalized}`,
+        `[repo-anatomy] Done. Search: ${searchCalls}/${config.maxSearchCalls}, Read: ${readCalls}/${config.maxReadCalls} (total=${explorationCalls}), Validation failures: ${validationFailures}, Finalized: ${draft.finalized}`,
       );
       console.log(
         `[repo-anatomy] Usage: totalTokens=${usage.totalTokens} (in=${usage.inputTokens}, cacheRead=${usage.cacheReadTokens}, out=${usage.outputTokens}), estimatedCost=$${usage.totalCostUsd.toFixed(4)} (cap=$${config.maxCostUsd})`,

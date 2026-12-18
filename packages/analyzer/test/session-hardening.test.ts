@@ -56,7 +56,8 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
       agentDir,
       profile: "standard",
       modelId: "gemini-4-hydrogen",
-      maxToolCalls: 9,
+      maxSearchCalls: 6,
+      maxReadCalls: 11,
     });
 
     const handle = await createHardenedSession({
@@ -83,8 +84,11 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
       expect(handle.session.model?.provider).toBe("google");
       expect(handle.session.model?.id).toBe("gemini-4-hydrogen");
 
-      expect(handle.session.systemPrompt).toContain("最多 9 次探索工具调用");
-      expect(handle.session.systemPrompt).not.toContain("{{MAX_TOOL_CALLS}}");
+      expect(handle.promptVersion).toBe("0.9.0");
+      expect(handle.session.systemPrompt).toContain("合计最多 6 次");
+      expect(handle.session.systemPrompt).toContain("最多 11 次");
+      expect(handle.session.systemPrompt).not.toContain("{{MAX_SEARCH_CALLS}}");
+      expect(handle.session.systemPrompt).not.toContain("{{MAX_READ_CALLS}}");
       // The model gets the fixed domain tag list, and no placeholder is left unfilled.
       for (const tag of DOMAIN_TAGS) expect(handle.session.systemPrompt).toContain(`\`${tag.id}\``);
       expect(handle.session.systemPrompt).not.toMatch(/\{\{[A-Z_]+\}\}/);
@@ -241,8 +245,11 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     const state: ToolSuiteState = {
       readRanges: [],
       draft: { finalized: false },
+      searchCalls: 0,
+      maxSearchCalls: 8,
+      readCalls: 0,
+      maxReadCalls: 14,
       explorationCalls: 0,
-      maxToolCalls: 12,
       validationFailures: 0,
       maxRepairAttempts: 2,
       validationExhausted: false,
@@ -262,7 +269,7 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     const handlers = new Map<string, (event: unknown) => unknown>();
     const ext = createGuardrailExtension(
       state,
-      { maxToolCalls: 12, maxCostUsd: 1.1 },
+      { maxSearchCalls: 8, maxReadCalls: 14, maxCostUsd: 1.1 },
       {
         current: {
           setActiveToolsByName: () => {},
@@ -309,5 +316,70 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     expect(state.validationHistory).toHaveLength(3);
     expect(onCall({ toolName: "submit_report" })).toMatchObject({ block: true, terminate: true });
     expect(onSettle({})).toBeUndefined();
+  });
+
+  it("enforces split search and read budgets independently and revokes only the exhausted pool", () => {
+    const state: ToolSuiteState = {
+      readRanges: [],
+      draft: { finalized: false },
+      searchCalls: 0,
+      maxSearchCalls: 2,
+      readCalls: 0,
+      maxReadCalls: 3,
+      explorationCalls: 0,
+      validationFailures: 0,
+      maxRepairAttempts: 2,
+      validationExhausted: false,
+      lastValidationErrors: [],
+      validationWarnings: [],
+      validationHistory: [],
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 0,
+        totalCostUsd: 0,
+        costExceeded: false,
+      },
+    };
+    let activeTools: string[] = [...ALLOWED_TOOL_NAMES];
+    const handlers = new Map<string, (event: unknown) => unknown>();
+    const ext = createGuardrailExtension(
+      state,
+      { maxSearchCalls: 2, maxReadCalls: 3, maxCostUsd: 1.1 },
+      {
+        current: {
+          setActiveToolsByName: (names) => {
+            activeTools = [...names];
+          },
+          abort: async () => {},
+        },
+      },
+    );
+    ext({
+      on: (event: string, handler: (ev: unknown) => unknown) => {
+        handlers.set(event, handler);
+        return () => {};
+      },
+    } as never);
+    const onCall = handlers.get("tool_call")!;
+
+    // Exhaust search pool (1 repo_tree + 1 repo_search) -> repo_read & submit_report remain active!
+    expect(onCall({ toolName: "repo_tree" })).toBeUndefined();
+    expect(activeTools).toEqual(["repo_tree", "repo_search", "repo_read", "submit_report"]);
+    expect(onCall({ toolName: "repo_search" })).toBeUndefined();
+    expect(activeTools).toEqual(["repo_read", "submit_report"]);
+    expect(onCall({ toolName: "repo_search" })).toMatchObject({ block: true });
+
+    // repo_read still has all 3 calls available
+    expect(onCall({ toolName: "repo_read" })).toBeUndefined();
+    expect(onCall({ toolName: "repo_read" })).toBeUndefined();
+    expect(activeTools).toEqual(["repo_read", "submit_report"]);
+    expect(onCall({ toolName: "repo_read" })).toBeUndefined();
+    expect(activeTools).toEqual(["submit_report"]);
+    expect(onCall({ toolName: "repo_read" })).toMatchObject({ block: true });
+    expect(state.searchCalls).toBe(2);
+    expect(state.readCalls).toBe(3);
+    expect(state.explorationCalls).toBe(5);
   });
 });

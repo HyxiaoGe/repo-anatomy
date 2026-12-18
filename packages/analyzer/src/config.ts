@@ -12,7 +12,8 @@ export interface AnalyzerConfig {
   modelId: string;
   thinkingLevel: ThinkingLevel;
   agentDir: string;
-  maxToolCalls: number;
+  maxSearchCalls: number;
+  maxReadCalls: number;
   maxCostUsd: number;
   dailyCostUsd: number;
   timeoutMs: number;
@@ -80,9 +81,12 @@ export function loadConfig(overrides: Partial<AnalyzerConfig> = {}): AnalyzerCon
     agentDir:
       overrides.agentDir ??
       (process.env.ANATOMY_AGENT_DIR?.trim() || "/tmp/repo-anatomy-agent"),
-    maxToolCalls:
-      overrides.maxToolCalls ??
-      Math.floor(parsePositiveNumber(process.env.ANATOMY_MAX_TOOL_CALLS, 12)),
+    maxSearchCalls:
+      overrides.maxSearchCalls ??
+      Math.floor(parsePositiveNumber(process.env.ANATOMY_MAX_SEARCH_CALLS, 8)),
+    maxReadCalls:
+      overrides.maxReadCalls ??
+      Math.floor(parsePositiveNumber(process.env.ANATOMY_MAX_READ_CALLS, 14)),
     maxCostUsd:
       overrides.maxCostUsd ?? parsePositiveNumber(process.env.ANATOMY_MAX_COST_USD, 1.1),
     dailyCostUsd:
@@ -90,6 +94,6 @@ export function loadConfig(overrides: Partial<AnalyzerConfig> = {}): AnalyzerCon
     timeoutMs:
       overrides.timeoutMs ??
       Math.floor(parsePositiveNumber(process.env.ANATOMY_TIMEOUT_MS, 600_000)),
-    promptVersion: overrides.promptVersion ?? "0.1.0",
+    promptVersion: overrides.promptVersion ?? "0.9.0",
   };
 }

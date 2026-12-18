@@ -46,8 +46,11 @@ function newState(): ToolSuiteState {
   return {
     readRanges: [],
     draft: { finalized: false },
+    searchCalls: 0,
+    maxSearchCalls: 8,
+    readCalls: 0,
+    maxReadCalls: 14,
     explorationCalls: 0,
-    maxToolCalls: 12,
     validationFailures: 0,
     maxRepairAttempts: 2,
     validationExhausted: false,
