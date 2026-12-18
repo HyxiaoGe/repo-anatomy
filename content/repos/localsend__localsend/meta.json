@@ -1,6 +1,6 @@
 {
   "oneLiner": "开源跨平台局域网文件与消息传输工具（AirDrop 替代品），采用 Rust 核心协议引擎与 Flutter 多端 UI 混合架构，支持基于 HTTPS 与 TLS 证书指纹固定的安全点对点传输。",
-  "primaryLanguage": "Rust",
+  "primaryLanguage": "Dart",
   "domains": [
     "networking",
     "desktop-mobile"
