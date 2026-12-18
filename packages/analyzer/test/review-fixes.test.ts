@@ -889,7 +889,7 @@ describe("cold-start fact-check follow-ups", () => {
     expect(recordedWide.endLine).toBeLessThan(120);
     expect(recordedWide.endLine).toBeGreaterThan(60);
 
-    // 3) Un-suffixed minified bundle (single line > 4KB) -> rejected by BOTH repo_read and validator coreEntrypoints
+    // 3) Un-suffixed minified bundle (>=50% of bytes in >4KB lines) -> rejected by BOTH repo_read and validator
     writeFileSync(join(repo, "src", "bundle.js"), `var x="${"m".repeat(5000)}";\n`);
     await expect(runTool(tools, "repo_read", { path: "src/bundle.js" })).rejects.toThrow(/Minified or overlong-line/);
     const minifiedErrs = await validateReportSubmission(
@@ -898,6 +898,22 @@ describe("cold-start fact-check follow-ups", () => {
       { repoRoot: repo, readRanges: [] },
     );
     expect(minifiedErrs[0]?.message).toContain("Minified or overlong-line");
+
+    // 3b) Normal source file with a single embedded 5KB SVG/base64 constant (<50% of file) -> allowed, with display line truncated
+    const mixedLines = [
+      ...Array.from({ length: 200 }, (_, i) => `export const line_${i} = "${"c".repeat(60)}";`),
+      `export const inlineSvgData = "${"S".repeat(5000)}";`,
+    ];
+    writeFileSync(join(repo, "src", "with-svg.ts"), `${mixedLines.join("\n")}\n`);
+    const svgRead = resultText(await runTool(tools, "repo_read", { path: "src/with-svg.ts", startLine: 198, endLine: 201 }));
+    expect(svgRead).toContain("201: export const inlineSvgData =");
+    expect(svgRead).toContain("[line truncated at 2000 chars]");
+    const svgCiteErrs = await validateReportSubmission(
+      { meta: { ...fullValidPayload().meta, coreEntrypoints: ["src/with-svg.ts"] }, finalize: false } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(svgCiteErrs).toEqual([]);
 
     // 4) >2MB generated dump -> rejected by BOTH repo_read and validator
     const over2Mb = `${Array.from({ length: 30000 }, () => "x".repeat(75)).join("\n")}\n`;

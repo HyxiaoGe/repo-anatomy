@@ -9,6 +9,7 @@ import {
   assertReadableSourceFile,
   IGNORED_DIRS,
   isSensitiveFile,
+  MAX_DISPLAY_LINE_CHARS,
   MAX_READ_LINES,
   MAX_READ_RESPONSE_BYTES,
   RG_EXCLUDE_GLOBS,
@@ -259,11 +260,19 @@ export async function executeRepoSearch(
     child.on("close", (code) => {
       finish(() => {
         if (timedOut) {
+          if (lines.length > 0) {
+            resolvePromise(
+              `${lines.slice(0, MAX_SEARCH_MATCHES).join("\n")}\n... (rg timed out after ${SEARCH_TIMEOUT_MS}ms; showing ${Math.min(lines.length, MAX_SEARCH_MATCHES)} partial matches)`,
+            );
+            return;
+          }
           rejectPromise(new Error(`rg search timed out after ${SEARCH_TIMEOUT_MS}ms`));
           return;
         }
         if (reachedLimit) {
-          resolvePromise(lines.slice(0, MAX_SEARCH_MATCHES).join("\n"));
+          resolvePromise(
+            `${lines.slice(0, MAX_SEARCH_MATCHES).join("\n")}\n... (truncated at ${MAX_SEARCH_MATCHES} matches; narrow path or refine pattern)`,
+          );
           return;
         }
         partial += stdoutDecoder.end();
@@ -388,7 +397,12 @@ export function createAnatomyTools(
       let cappedByBytes = false;
 
       for (let lineNo = effectiveStart; lineNo <= maxLineEnd; lineNo++) {
-        const formatted = `${lineNo}: ${allLines[lineNo - 1]}`;
+        const rawLine = allLines[lineNo - 1];
+        const displayLine =
+          rawLine.length > MAX_DISPLAY_LINE_CHARS
+            ? `${rawLine.slice(0, MAX_DISPLAY_LINE_CHARS)} ... [line truncated at ${MAX_DISPLAY_LINE_CHARS} chars]`
+            : rawLine;
+        const formatted = `${lineNo}: ${displayLine}`;
         const lineBytes = Buffer.byteLength(formatted, "utf8") + (formattedLines.length > 0 ? 1 : 0);
         if (formattedLines.length > 0 && usedBytes + lineBytes > MAX_READ_RESPONSE_BYTES) {
           cappedByBytes = true;

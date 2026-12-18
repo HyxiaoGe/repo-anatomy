@@ -228,8 +228,9 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
 
     const output = await executeRepoSearch(repoRoot, "uv_handle_tick_", ".");
     const lines = output.split("\n");
-    expect(lines).toHaveLength(50);
+    expect(lines).toHaveLength(51);
     expect(lines[0]).toMatch(/^src\/file_\d+\.c:\d+:void uv_handle_tick_/);
+    expect(lines[50]).toBe("... (truncated at 50 matches; narrow path or refine pattern)");
   });
 
   it("validates numeric env config values safely", () => {

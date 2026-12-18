@@ -37,10 +37,24 @@ export function parsePositiveNumber(raw: string | undefined, fallback: number): 
   return parsed;
 }
 
+let warnedDeprecatedMaxToolCalls = false;
+
 export function loadConfig(overrides: Partial<AnalyzerConfig> = {}): AnalyzerConfig {
   dotenv.config({ path: resolve(process.cwd(), ".env") });
   // Also attempt monorepo root .env when invoked from packages/analyzer
   dotenv.config({ path: resolve(process.cwd(), "../../.env") });
+
+  if (
+    !warnedDeprecatedMaxToolCalls &&
+    process.env.ANATOMY_MAX_TOOL_CALLS?.trim() &&
+    !process.env.ANATOMY_MAX_SEARCH_CALLS?.trim() &&
+    !process.env.ANATOMY_MAX_READ_CALLS?.trim()
+  ) {
+    warnedDeprecatedMaxToolCalls = true;
+    console.warn(
+      "[repo-anatomy] Warning: ANATOMY_MAX_TOOL_CALLS is deprecated and ignored; set ANATOMY_MAX_SEARCH_CALLS and ANATOMY_MAX_READ_CALLS instead.",
+    );
+  }
 
   const rawProfile = process.env.ANATOMY_MODEL_PROFILE?.trim();
   const profile: ModelProfile =

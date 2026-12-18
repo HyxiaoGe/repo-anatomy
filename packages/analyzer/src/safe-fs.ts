@@ -4,7 +4,9 @@ import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path
 export const MAX_READ_FILE_BYTES = 2 * 1024 * 1024; // 2 MB whole-file cap against generated dumps
 export const MAX_READ_LINES = 250;
 export const MAX_READ_RESPONSE_BYTES = 32 * 1024; // 32 KB per repo_read call
-export const MAX_SINGLE_LINE_BYTES = 4 * 1024; // 4 KB single-line cap to catch un-suffixed minified files
+export const MAX_SINGLE_LINE_BYTES = 4 * 1024; // >4 KB counts as an overlong line
+export const MAX_HARD_LINE_BYTES = 64 * 1024; // >64 KB on a single line is always treated as minified/generated
+export const MAX_DISPLAY_LINE_CHARS = 2000; // per-line display truncation in repo_read
 
 export const IGNORED_DIRS = new Set([
   ".git",
@@ -233,24 +235,37 @@ export function assertReadableSourceFile(absPath: string, relPath: string): void
   }
 
   // NUL-byte check (first 4 KB) for binary files without known extensions, plus overlong-line
-  // check across the file to reject un-suffixed minified bundles consistently in repo_read & validator.
+  // ratio check across the file: reject un-suffixed minified bundles (>=50% of bytes in >4 KB lines,
+  // or any single line >64 KB) while tolerating occasional embedded SVG/base64 constants in source files.
   const buf = readFileSync(absPath);
   const sampleLen = Math.min(buf.length, 4096);
   let lineBytes = 0;
+  let overlongBytes = 0;
   for (let i = 0; i < buf.length; i++) {
     const byte = buf[i];
     if (i < sampleLen && byte === 0) {
       throw new SafeFsError(`Binary content detected: ${relPath}`);
     }
     if (byte === 0x0a) {
+      if (lineBytes > MAX_SINGLE_LINE_BYTES) {
+        overlongBytes += lineBytes;
+      }
       lineBytes = 0;
     } else if (byte !== 0x0d) {
       lineBytes += 1;
-      if (lineBytes > MAX_SINGLE_LINE_BYTES) {
+      if (lineBytes > MAX_HARD_LINE_BYTES) {
         throw new SafeFsError(
-          `Minified or overlong-line file is blocked from reading (line exceeds ${MAX_SINGLE_LINE_BYTES} bytes): ${relPath}`,
+          `Minified or overlong-line file is blocked from reading (line exceeds ${MAX_HARD_LINE_BYTES} bytes): ${relPath}`,
         );
       }
     }
+  }
+  if (lineBytes > MAX_SINGLE_LINE_BYTES) {
+    overlongBytes += lineBytes;
+  }
+  if (buf.length > MAX_SINGLE_LINE_BYTES && overlongBytes * 2 >= buf.length) {
+    throw new SafeFsError(
+      `Minified or overlong-line file is blocked from reading (${Math.round((overlongBytes / buf.length) * 100)}% of file is in >${MAX_SINGLE_LINE_BYTES}-byte lines): ${relPath}`,
+    );
   }
 }
