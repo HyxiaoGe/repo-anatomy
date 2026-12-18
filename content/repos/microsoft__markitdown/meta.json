@@ -1,0 +1,29 @@
+{
+  "oneLiner": "微软开源的轻量级 Python 文档转换工具，将 Office 文档、PDF、音视频与网页转换为适配大语言模型（LLM）管道的 Markdown。",
+  "primaryLanguage": "Python",
+  "domains": [
+    "llm-agent"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "packages/markitdown/src/markitdown/_markitdown.py",
+    "packages/markitdown/src/markitdown/_base_converter.py",
+    "packages/markitdown/src/markitdown/_stream_info.py",
+    "packages/markitdown/src/markitdown/__main__.py",
+    "packages/markitdown/src/markitdown/_archive.py"
+  ],
+  "competitors": [
+    "deanmalmgren/textract"
+  ],
+  "lang": "zh-CN",
+  "slug": "microsoft__markitdown",
+  "ownerRepo": "microsoft/markitdown",
+  "repoId": 888092115,
+  "repoUrl": "https://github.com/microsoft/markitdown",
+  "commitSha": "3ad018d01cdd2227f8e0942c18b199df547503b5",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1295,
+  "hasMermaid": true
+}
