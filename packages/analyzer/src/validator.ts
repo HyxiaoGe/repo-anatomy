@@ -257,7 +257,7 @@ export function buildAllowedHosts(extraHosts: string[] = []): Set<string> {
 }
 
 /**
- * Plain-text fields (titles, one-liner, domains, ...) are rendered escaped, but GFM still turns
+ * Plain-text fields (one-liner, language, step and gem titles, ...) are rendered escaped, but GFM still turns
  * bare URLs, www. addresses and e-mail addresses in them into links, so they must not contain any.
  */
 function validatePlainText(
@@ -414,10 +414,9 @@ export async function validateReportSubmission(
 
   if (submission.meta) {
     const meta = submission.meta;
-    validatePlainText("meta", "title", meta.title, errors);
+    // domains are fixed tag ids (schema enum), so only the free-text fields need checking.
     validatePlainText("meta", "oneLiner", meta.oneLiner, errors);
     validatePlainText("meta", "primaryLanguage", meta.primaryLanguage, errors);
-    meta.domains.forEach((d, i) => validatePlainText("meta", `domains[${i}]`, d, errors));
 
     for (const ep of submission.meta.coreEntrypoints) {
       const resolved = resolveCitedFile(options.repoRoot, ep);

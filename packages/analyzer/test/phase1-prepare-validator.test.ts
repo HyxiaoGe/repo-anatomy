@@ -117,10 +117,9 @@ describe("Phase 1: prepareRepo() & validator.ts", () => {
 
     const validSubmission: SubmitReportArgs = {
       meta: {
-        title: "Sample Engine 源码导读",
         oneLiner: "一个用于演示受控源码导读与校验机制的极简 TypeScript 引擎。",
         primaryLanguage: "TypeScript",
-        domains: ["dev-tools"],
+        domains: ["devtools"],
         difficulty: "beginner",
         coreEntrypoints: ["src/engine.ts"],
         competitors: ["org/valid-comp"],

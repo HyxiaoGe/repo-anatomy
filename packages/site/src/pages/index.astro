@@ -1,14 +1,16 @@
 ---
+import { DIFFICULTY_LABELS, DOMAIN_LABELS, DOMAIN_TAGS } from "@repo-anatomy/schema";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { loadAllRepos } from "../lib/content";
 
 const repos = await loadAllRepos();
 const languages = [...new Set(repos.map((r) => r.meta.primaryLanguage))].sort();
-const domains = [...new Set(repos.flatMap((r) => r.meta.domains))].sort();
-const diffLabel: Record<string, string> = {
-  beginner: "入门",
-  intermediate: "进阶",
-  advanced: "深入",
+// Domain filter: only tags that published reports use, in the fixed DOMAIN_TAGS order.
+const usedDomains = new Set(repos.flatMap((r) => r.meta.domains));
+const domains = DOMAIN_TAGS.filter((tag) => usedDomains.has(tag.id));
+const splitRepo = (ownerRepo: string) => {
+  const [owner, name] = ownerRepo.split("/");
+  return { owner, name };
 };
 ---
 
@@ -44,8 +46,8 @@ const diffLabel: Record<string, string> = {
       <div class="filter-row" data-filter-group="domain">
         <span class="filter-label">领域</span>
         <button type="button" class="filter-btn active" data-value="">全部</button>
-        {domains.map((dom) => (
-          <button type="button" class="filter-btn" data-value={dom}>{dom}</button>
+        {domains.map((tag) => (
+          <button type="button" class="filter-btn" data-value={tag.id}>{tag.label}</button>
         ))}
       </div>
     )}
@@ -61,22 +63,22 @@ const diffLabel: Record<string, string> = {
           data-href={`/repos/${meta.slug}/`}
           data-lang={meta.primaryLanguage}
           data-domains={meta.domains.join(",")}
-          data-search={`${meta.title} ${meta.oneLiner} ${meta.ownerRepo ?? ""} ${meta.primaryLanguage} ${meta.domains.join(" ")}`.toLowerCase()}
+          data-search={`${meta.ownerRepo} ${meta.oneLiner} ${meta.primaryLanguage} ${meta.domains.map((d) => DOMAIN_LABELS[d]).join(" ")}`.toLowerCase()}
         >
           <h2 class="repo-card-title">
-            <a href={`/repos/${meta.slug}/`}>{meta.title}</a>
+            <a href={`/repos/${meta.slug}/`}>
+              <span class="title-owner">{splitRepo(meta.ownerRepo).owner}/</span>{splitRepo(meta.ownerRepo).name}
+            </a>
           </h2>
           <p class="repo-card-desc">{meta.oneLiner}</p>
           <div class="repo-card-meta">
             <span class="pill pill-lang">{meta.primaryLanguage}</span>
-            <span class={`pill pill-diff-${meta.difficulty}`}>
-              {diffLabel[meta.difficulty] ?? meta.difficulty}
-            </span>
-            {meta.domains.map((d) => <span class="pill">{d}</span>)}
+            <span class={`pill pill-diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+            {meta.domains.map((d) => <span class="pill">{DOMAIN_LABELS[d]}</span>)}
           </div>
           <div class="repo-card-foot">
-            <span>{meta.ownerRepo ?? meta.slug}</span>
-            <span>{meta.generatedAt} · {meta.commitSha.slice(0, 7)}</span>
+            <span>分析于 {meta.generatedAt}</span>
+            <span>commit {meta.commitSha.slice(0, 7)}</span>
           </div>
         </article>
       ))}

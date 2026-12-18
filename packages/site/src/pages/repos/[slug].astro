@@ -1,4 +1,5 @@
 ---
+import { DIFFICULTY_LABELS, DOMAIN_LABELS } from "@repo-anatomy/schema";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { loadAllRepos, type LoadedRepoEntry } from "../../lib/content";
 
@@ -16,28 +17,22 @@ interface Props {
 
 const { entry } = Astro.props;
 const { meta, html } = entry;
-const diffLabel: Record<string, string> = {
-  beginner: "入门",
-  intermediate: "进阶",
-  advanced: "深入",
-};
+const [owner, name] = meta.ownerRepo.split("/");
 ---
 
-<BaseLayout title={`${meta.title} — repo-anatomy`} description={meta.oneLiner}>
+<BaseLayout title={`${meta.ownerRepo} 源码导读 — repo-anatomy`} description={meta.oneLiner}>
   <div class="article-wrap">
     <a href="/" class="back-link">← 返回全部导读</a>
 
     <article class="prose" data-pagefind-body>
       <!-- The header comes from meta.json; the report body (html) starts at its first section. -->
       <header class="article-header">
-        <h1>{meta.title}</h1>
+        <h1><span class="title-owner">{owner}/</span>{name}</h1>
         <blockquote><p>{meta.oneLiner}</p></blockquote>
         <div class="meta-banner-row">
           <span class="pill pill-lang">{meta.primaryLanguage}</span>
-          <span class={`pill pill-diff-${meta.difficulty}`}>
-            {diffLabel[meta.difficulty] ?? meta.difficulty}
-          </span>
-          {meta.domains.map((d) => <span class="pill">{d}</span>)}
+          <span class={`pill pill-diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+          {meta.domains.map((d) => <span class="pill">{DOMAIN_LABELS[d]}</span>)}
           <a href={meta.repoUrl} class="repo-link" target="_blank" rel="noopener noreferrer">
             GitHub 仓库 ↗
           </a>

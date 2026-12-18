@@ -317,6 +317,12 @@ main {
   color: var(--text-muted);
 }
 
+/* Titles are owner/repo; the owner part is shown lighter */
+.title-owner {
+  color: var(--text-subtle);
+  font-weight: 500;
+}
+
 /* Report header, rendered from meta.json inside the article card */
 .article-header blockquote {
   margin: 0.75rem 0 1rem;

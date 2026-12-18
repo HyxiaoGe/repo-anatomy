@@ -13,6 +13,10 @@ import { scanSources, unescapeMarkdown, type SecretFinding } from "./secret-scan
 
 export interface RunDraftFile {
   ownerRepo?: string;
+  /** GitHub's numeric repository id, recorded by the analyzer from the GitHub API. */
+  repoId?: number;
+  /** ISO timestamp of the analysis run; the report's generatedAt is its UTC date. */
+  analyzedAt?: string;
   commitSha: string;
   model: string;
   promptVersion: string;
@@ -36,6 +40,7 @@ export interface PublishOptions {
   remote?: string;
   baseBranch?: string;
   prCreator?: (args: PrCreatorArgs) => PrCreatorResult;
+  /** Clock for the PR branch name (tests). The report date comes from the run, not from this. */
   now?: Date;
 }
 
@@ -83,6 +88,21 @@ export function publishRunToContent(options: PublishOptions): PublishResult {
     };
   }
 
+  if (!Number.isInteger(runData.repoId) || (runData.repoId ?? 0) <= 0) {
+    return {
+      ok: false,
+      error:
+        "Refusing to publish: the run has no GitHub repoId (GitHub metadata was unavailable during analysis). Re-run the analysis with GITHUB_TOKEN set.",
+    };
+  }
+  const analyzedAt = runData.analyzedAt ? new Date(runData.analyzedAt) : undefined;
+  if (!analyzedAt || Number.isNaN(analyzedAt.getTime())) {
+    return {
+      ok: false,
+      error: "Refusing to publish: the run has no valid analyzedAt. Re-run the analysis with the current analyzer.",
+    };
+  }
+
   const reportMd = readFileSync(reportPath, "utf8");
 
   // Gate 1: secret scan, quarantine on any hit. Besides report.md as written, scan it with markdown
@@ -118,9 +138,10 @@ export function publishRunToContent(options: PublishOptions): PublishResult {
     ...runData.draft.meta,
     slug,
     ownerRepo: runData.ownerRepo,
+    repoId: runData.repoId,
     repoUrl: `https://github.com/${runData.ownerRepo}`,
     commitSha: runData.commitSha,
-    generatedAt: (options.now ?? new Date()).toISOString().slice(0, 10),
+    generatedAt: analyzedAt.toISOString().slice(0, 10),
     model: runData.model,
     promptVersion: runData.promptVersion,
     costUsd: Number((runData.usage?.totalCostUsd ?? 0).toFixed(4)),
@@ -149,7 +170,7 @@ export function publishRunToContent(options: PublishOptions): PublishResult {
         [`content/repos/${slug}/report.md`]: reportMd,
       },
       commitMessage: `content: 添加 ${meta.ownerRepo} 源码导读`,
-      title: `content: ${meta.title}`,
+      title: `content: 添加 ${meta.ownerRepo} 源码导读`,
       body: [
         "自动生成的源码导读报告：",
         `- 仓库：${meta.ownerRepo}`,

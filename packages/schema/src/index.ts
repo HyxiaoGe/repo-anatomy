@@ -59,11 +59,61 @@ export const CompetitorSchema = z
   .regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "Competitor must be in owner/repo format")
   .refine(isValidOwnerRepo, "Competitor must be a GitHub repository in owner/repo format");
 
+/**
+ * Fixed domain tags. meta.json stores the id; the site shows the label; the hint tells the model
+ * what belongs under the tag. Each report picks 1-3. When a new kind of project shows up, add a tag
+ * here instead of letting the model invent one.
+ */
+export const DOMAIN_TAGS = [
+  { id: "web-framework", label: "Web 框架", hint: "HTTP 服务端框架、路由与中间件" },
+  { id: "frontend", label: "前端与 UI", hint: "前端框架、组件库、浏览器端渲染与状态管理" },
+  { id: "cli", label: "命令行与终端", hint: "命令行工具、终端 UI、Shell 相关工具" },
+  { id: "devtools", label: "开发工具", hint: "编辑器与 IDE、代码检查与格式化、调试与测试工具" },
+  { id: "build-tools", label: "构建与包管理", hint: "打包器、构建系统、包管理器、Monorepo 工具" },
+  { id: "language-runtime", label: "语言、编译器与运行时", hint: "编程语言实现、编译器、解释器、JS 运行时、WebAssembly" },
+  { id: "database", label: "数据库与存储", hint: "数据库、存储引擎、缓存、ORM" },
+  { id: "data-processing", label: "数据处理与分析", hint: "数据管道、流处理、数据框架、分析工具" },
+  { id: "ai-ml", label: "AI 与机器学习", hint: "模型训练与推理框架、机器学习库" },
+  { id: "llm-agent", label: "大模型应用与 Agent", hint: "Agent 框架、RAG、大模型工具链与应用" },
+  { id: "networking", label: "网络与协议", hint: "代理、HTTP 与 RPC 实现、网络库、协议实现" },
+  { id: "infrastructure", label: "云原生与基础设施", hint: "容器、Kubernetes、基础设施即代码、CI/CD、部署" },
+  { id: "observability", label: "监控与可观测性", hint: "日志、指标、链路追踪、告警" },
+  { id: "security", label: "安全", hint: "加密、认证授权、漏洞扫描、沙箱" },
+  { id: "systems", label: "操作系统与底层", hint: "内核、文件系统、并发运行时、嵌入式、底层库" },
+  { id: "search-text", label: "搜索与文本处理", hint: "全文检索、模糊匹配、正则、文本解析" },
+  { id: "desktop-mobile", label: "桌面与移动应用", hint: "跨平台应用框架、桌面或移动端应用" },
+  { id: "graphics-media", label: "图形、音视频与游戏", hint: "渲染、图像与音视频处理、游戏引擎" },
+  { id: "self-hosted", label: "自托管应用", hint: "可以自己部署的完整应用，如笔记、相册、协作工具" },
+] as const;
+
+export type DomainTag = (typeof DOMAIN_TAGS)[number]["id"];
+
+export const DomainTagSchema = z.enum(
+  DOMAIN_TAGS.map((t) => t.id) as unknown as [DomainTag, ...DomainTag[]],
+);
+
+export const DOMAIN_LABELS = Object.fromEntries(
+  DOMAIN_TAGS.map((t) => [t.id, t.label]),
+) as Record<DomainTag, string>;
+
+export const DIFFICULTY_LABELS = {
+  beginner: "入门",
+  intermediate: "进阶",
+  advanced: "深入",
+} as const;
+
+/**
+ * What the model submits about the repository. There is no title field: pages are titled with the
+ * repository name (owner/repo), so titles are consistent across reports.
+ */
 export const RepoMetaSchema = z.object({
-  title: z.string().min(2).max(120),
   oneLiner: z.string().min(10).max(240),
   primaryLanguage: z.string().min(1),
-  domains: z.array(z.string().min(1)).min(1).max(6),
+  domains: z
+    .array(DomainTagSchema)
+    .min(1)
+    .max(3)
+    .refine((tags) => new Set(tags).size === tags.length, "domains must not repeat a tag"),
   difficulty: z.enum(["beginner", "intermediate", "advanced"]),
   coreEntrypoints: z.array(z.string().min(1)).min(1).max(10),
   competitors: z.array(CompetitorSchema).max(6),
@@ -134,11 +184,14 @@ function isGitHubRepoUrl(value: string): boolean {
 export const PublishedRepoMetaSchema = RepoMetaSchema.extend({
   slug: z.string().min(3),
   ownerRepo: z.string().refine(isValidOwnerRepo, "ownerRepo must be a GitHub owner/repo"),
+  /** GitHub's numeric repository id: stays the same when a repository is renamed or transferred. */
+  repoId: z.number().int().positive(),
   repoUrl: z
     .string()
     .refine(isGitHubRepoUrl, "repoUrl must be https://github.com/<owner>/<repo>"),
   commitSha: z.string().regex(/^[0-9a-f]{7,40}$/i),
-  generatedAt: z.string().min(10),
+  /** UTC date (YYYY-MM-DD) the analysis ran, not the date it was published. */
+  generatedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "generatedAt must be YYYY-MM-DD"),
   model: z.string().min(1),
   promptVersion: z.string().min(1),
   costUsd: z.number().nonnegative(),

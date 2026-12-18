@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DOMAIN_TAGS } from "@repo-anatomy/schema";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parsePositiveNumber } from "../src/config.js";
 import { assertReadableSourceFile, safeResolveInRepo } from "../src/safe-fs.js";
@@ -82,6 +83,9 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
 
       expect(handle.session.systemPrompt).toContain("最多 9 次探索工具调用");
       expect(handle.session.systemPrompt).not.toContain("{{MAX_TOOL_CALLS}}");
+      // The model gets the fixed domain tag list, and no placeholder is left unfilled.
+      for (const tag of DOMAIN_TAGS) expect(handle.session.systemPrompt).toContain(`\`${tag.id}\``);
+      expect(handle.session.systemPrompt).not.toMatch(/\{\{[A-Z_]+\}\}/);
       expect(handle.session.systemPrompt).not.toContain("INJECTED_MALICIOUS_AGENTS_MD");
       expect(existsSync(pwnMarker)).toBe(false);
       expect(inlineExtLoaded).toBe(true);

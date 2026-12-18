@@ -16,7 +16,7 @@ export const GET: APIRoute = async ({ site }) => {
 
   for (const { meta } of repos) {
     lines.push(
-      `- [${meta.title}](${baseUrl}/repos/${meta.slug}/): ${meta.oneLiner} (${meta.primaryLanguage}, commit ${meta.commitSha.slice(0, 7)})`,
+      `- [${meta.ownerRepo} 源码导读](${baseUrl}/repos/${meta.slug}/): ${meta.oneLiner} (${meta.primaryLanguage}, commit ${meta.commitSha.slice(0, 7)})`,
     );
   }
 

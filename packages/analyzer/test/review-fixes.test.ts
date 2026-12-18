@@ -4,6 +4,7 @@ import { join } from "node:path";
 import {
   CompetitorSchema,
   isValidOwnerRepo,
+  RepoMetaSchema,
   SubmitReportArgsSchema,
   type ReportDraft,
 } from "@repo-anatomy/schema";
@@ -96,10 +97,9 @@ const ENGINE_EVIDENCE = [{ path: "src/engine.ts", startLine: 1, endLine: 3, symb
 function fullValidPayload() {
   return {
     meta: {
-      title: "Engine 源码导读",
       oneLiner: "一个用于回归测试的最小 TypeScript 引擎示例。",
       primaryLanguage: "TypeScript",
-      domains: ["demo"],
+      domains: ["devtools"],
       difficulty: "beginner",
       coreEntrypoints: ["src/engine.ts"],
       competitors: [],
@@ -205,16 +205,15 @@ describe("Site fixes: ** next to CJK punctuation parses the way the site renders
 });
 
 describe("P1: report.md rendering escapes every model-written plain-text field", () => {
-  it("cannot inject HTML, markdown links or headings through titles, one-liner, domains, symbols or paths", () => {
+  it("cannot inject HTML, markdown links or headings through the one-liner, language, titles, symbols or paths", () => {
     const evil = "<img src=x onerror=alert(1)> [点我](javascript:alert(1)) **粗体** <!-- 注释 -->";
     const evilSymbol = "x` <img src=x onerror=alert(1)> `";
     const evidence = [{ path: "src/engine.ts", startLine: 1, endLine: 3, symbol: evilSymbol }];
     const draft: ReportDraft = {
       meta: {
-        title: evil,
-        oneLiner: `一句话 ${evil}`,
+        oneLiner: `一句话 ${evil}\n## 伪造标题`,
         primaryLanguage: evil,
-        domains: [evil, "## 伪造标题"],
+        domains: ["cli"],
         difficulty: "beginner",
         coreEntrypoints: ["src/engine.ts"],
         competitors: ["vercel/next.js"],
@@ -246,7 +245,7 @@ describe("P1: report.md rendering escapes every model-written plain-text field",
     for (const url of links) {
       expect(url.startsWith("https://github.com/org/repo/blob/0123456789abcdef")).toBe(true);
     }
-    // 1 title + 2 section headings + 1 tour step + 3 gems; the escaped "## 伪造标题" domain must not add one.
+    // 1 title + 2 section headings + 1 tour step + 3 gems; the "## 伪造标题" line in the one-liner must not add one.
     expect(nodes.filter((n) => n.type === "heading").length).toBe(7);
     expect(nodes.some((n) => n.type === "inlineCode" && n.value === evilSymbol)).toBe(true);
     expect(findRenderedReportIssues(md)).toEqual([]);
@@ -255,23 +254,23 @@ describe("P1: report.md rendering escapes every model-written plain-text field",
   it("rejects URLs in plain-text fields, and the final gate catches any that reach report.md", async () => {
     const repo = createBigFileRepo();
     const meta = { ...fullValidPayload().meta, lang: "zh-CN" };
-    for (const title of ["官网 https://evil.com", "下载 www.evil.com", "联系 a@evil.com"]) {
+    for (const oneLiner of ["官网 https://evil.com 的说明", "下载 www.evil.com 的安装包", "联系 a@evil.com 获取授权"]) {
       const errors = await validateReportSubmission(
-        { meta: { ...meta, title }, finalize: false } as never,
+        { meta: { ...meta, oneLiner }, finalize: false } as never,
         { finalized: false },
         { repoRoot: repo, readRanges: [] },
       );
       expect(errors.map((e) => e.message).join("\n")).toContain("纯文本字段");
     }
     const ok = await validateReportSubmission(
-      { meta: { ...meta, title: "Next.js 源码导读" }, finalize: false } as never,
+      { meta: { ...meta, oneLiner: "一个关于 Next.js 渲染流程的示例项目。" }, finalize: false } as never,
       { finalized: false },
       { repoRoot: repo, readRanges: [] },
     );
     expect(ok).toEqual([]);
 
     const leaked = renderReportMarkdown(
-      { meta: { ...meta, title: "下载 www.evil.com", difficulty: "beginner" }, finalized: true } as never,
+      { meta: { ...meta, oneLiner: "下载 www.evil.com 的安装包", difficulty: "beginner" }, finalized: true } as never,
       { modelLabel: "m", commitSha: "0123456789abcdef0123456789abcdef01234567", ownerRepo: "org/repo" },
     );
     expect(findRenderedReportIssues(leaked).join("\n")).toContain("www.evil.com");
@@ -440,6 +439,19 @@ describe("P1: competitor checks distinguish missing repos from rate limiting", (
     );
     expect(failed.warning).toContain("ENOTFOUND");
   });
+
+  it("captures GitHub's numeric repo id for the report meta", async () => {
+    const ok = await fetchGitHubContext(
+      "org/repo",
+      undefined,
+      vi.fn(async (url: string) =>
+        String(url).endsWith("/releases/latest")
+          ? new Response("", { status: 404 })
+          : Response.json({ id: 123456789, full_name: "org/repo" }),
+      ) as unknown as typeof fetch,
+    );
+    expect(ok.context?.repoId).toBe(123456789);
+  });
 });
 
 describe("Hono run follow-ups: comparison repos must be listed competitors", () => {
@@ -537,5 +549,46 @@ describe("Hono run follow-ups: comparison repos must be listed competitors", () 
     expect(state.validationHistory[0].outcome).toBe("invalid_arguments");
     expect(state.validationHistory[0].errors.join("\n")).toContain("gems");
     expect(state.validationFailures).toBe(0);
+  });
+});
+
+describe("Content format: fixed domain tags and repository-name titles", () => {
+  const meta = () => ({ ...fullValidPayload().meta, lang: "zh-CN" });
+
+  it("accepts only 1-3 distinct tags from the fixed list", () => {
+    const accepts = (domains: string[]) => RepoMetaSchema.safeParse({ ...meta(), domains }).success;
+    expect(accepts(["cli", "search-text"])).toBe(true);
+    expect(accepts([])).toBe(false);
+    expect(accepts(["dev-tools"])).toBe(false); // made-up tag
+    expect(accepts(["CLI"])).toBe(false); // ids are exact
+    expect(accepts(["cli", "cli"])).toBe(false);
+    expect(accepts(["cli", "devtools", "systems", "security"])).toBe(false);
+  });
+
+  it("no longer takes a model-written title", () => {
+    expect(Object.keys(RepoMetaSchema.shape)).not.toContain("title");
+  });
+
+  it("titles report.md with the repository name and shows Chinese labels", () => {
+    const md = renderReportMarkdown(
+      { meta: { ...meta(), domains: ["cli", "search-text"], difficulty: "intermediate" }, finalized: true } as never,
+      {
+        modelLabel: "google/gemini-4-hydrogen",
+        commitSha: "0123456789abcdef0123456789abcdef01234567",
+        ownerRepo: "junegunn/fzf",
+        generatedAt: new Date("2026-12-17T16:14:07Z"),
+      },
+    );
+    expect(md.split("\n")[0]).toBe("# junegunn/fzf 源码导读");
+    expect(md).toContain("- **领域**：命令行与终端 / 搜索与文本处理");
+    expect(md).toContain("- **阅读难度**：进阶");
+    expect(md).toContain("生成于 2026-12-17");
+
+    const local = renderReportMarkdown({ meta: meta(), finalized: true } as never, {
+      modelLabel: "m",
+      commitSha: "0123456789abcdef0123456789abcdef01234567",
+      repoLabel: "my_repo [draft]",
+    });
+    expect(local.split("\n")[0]).toBe("# my\\_repo \\[draft\\] 源码导读");
   });
 });

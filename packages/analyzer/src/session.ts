@@ -11,6 +11,7 @@ import {
   type AgentSession,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
+import { DOMAIN_TAGS } from "@repo-anatomy/schema";
 import type { AnalyzerConfig } from "./config.js";
 import {
   ALLOWED_TOOL_NAMES,
@@ -206,7 +207,10 @@ export async function createHardenedSession(
 
   const rawPrompt =
     options.systemPrompt ?? readFileSync(DEFAULT_SYSTEM_PROMPT_PATH, "utf8");
-  const systemPrompt = rawPrompt.replaceAll("{{MAX_TOOL_CALLS}}", String(config.maxToolCalls));
+  const domainTagList = DOMAIN_TAGS.map((t) => `- \`${t.id}\`：${t.label}（${t.hint}）`).join("\n");
+  const systemPrompt = rawPrompt
+    .replaceAll("{{MAX_TOOL_CALLS}}", String(config.maxToolCalls))
+    .replaceAll("{{DOMAIN_TAGS}}", domainTagList);
 
   const resourceLoader = new DefaultResourceLoader({
     cwd: emptyCwd,

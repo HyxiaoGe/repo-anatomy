@@ -1,4 +1,10 @@
-import type { Evidence, ReportDraft } from "@repo-anatomy/schema";
+import {
+  DIFFICULTY_LABELS,
+  DOMAIN_LABELS,
+  isValidOwnerRepo,
+  type Evidence,
+  type ReportDraft,
+} from "@repo-anatomy/schema";
 import {
   codeSpan,
   escapeMarkdownText,
@@ -17,6 +23,9 @@ export interface RenderContext {
   modelLabel: string;
   commitSha: string;
   ownerRepo?: string;
+  /** Name used in the report title when there is no ownerRepo (local-repo runs). */
+  repoLabel?: string;
+  /** When the analysis ran; shown as the generation date. */
   generatedAt?: Date;
 }
 
@@ -34,7 +43,7 @@ function formatEvidenceLink(ev: Evidence, ctx: RenderContext): string {
 /**
  * Renders a validated draft into report.md.
  * Model-written markdown fields have passed validator.ts; every model-written plain-text field
- * (titles, one-liner, domains, ...) is escaped here, and paths/symbols are emitted as code spans,
+ * (one-liner, language, step and gem titles, ...) is escaped here, and paths/symbols are emitted as code spans,
  * so none of them can inject HTML, links or markdown structure into the report.
  */
 export function renderReportMarkdown(draft: ReportDraft, ctx: RenderContext): string {
@@ -45,12 +54,16 @@ export function renderReportMarkdown(draft: ReportDraft, ctx: RenderContext): st
 
   if (draft.meta) {
     const meta = draft.meta;
-    lines.push(`# ${text(meta.title)}`, "");
+    // The title is the repository name, never model-written text, so every report reads the same way.
+    // A validated owner/repo only has [A-Za-z0-9._-/] and is safe as is; a local directory name is escaped.
+    const repoTitle =
+      ctx.ownerRepo && isValidOwnerRepo(ctx.ownerRepo) ? ctx.ownerRepo : text(ctx.repoLabel ?? "未命名仓库");
+    lines.push(`# ${repoTitle} 源码导读`, "");
     lines.push(`> ${text(meta.oneLiner)}`, "");
     lines.push(
       `- **主语言**：${text(meta.primaryLanguage)}`,
-      `- **领域**：${meta.domains.map(text).join(" / ")}`,
-      `- **阅读难度**：${text(meta.difficulty)}`,
+      `- **领域**：${meta.domains.map((d) => text(DOMAIN_LABELS[d] ?? d)).join(" / ")}`,
+      `- **阅读难度**：${text(DIFFICULTY_LABELS[meta.difficulty] ?? meta.difficulty)}`,
       `- **核心入口**：${meta.coreEntrypoints.map((p) => codeSpan(p)).join(", ")}`,
       ...(meta.competitors.length > 0
         ? [`- **同类竞品**：${meta.competitors.map((c) => codeSpan(c)).join(", ")}`]

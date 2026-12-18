@@ -138,7 +138,7 @@ export function loadAllRepos(): Promise<LoadedRepoEntry[]> {
 
       return entries.sort((a, b) =>
         b.meta.generatedAt.localeCompare(a.meta.generatedAt) ||
-        a.meta.title.localeCompare(b.meta.title),
+        a.meta.ownerRepo.localeCompare(b.meta.ownerRepo),
       );
     })();
   }

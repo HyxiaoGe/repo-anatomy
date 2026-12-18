@@ -26,6 +26,8 @@ function writeSampleRun(runDir: string, reportMd: string): void {
     join(runDir, "draft.json"),
     JSON.stringify({
       ownerRepo: "org/demo",
+      repoId: 123456789,
+      analyzedAt: "2026-12-17T16:14:07.280Z",
       commitSha: "abcdef1234567890abcdef1234567890abcdef12",
       model: "google/gemini-4-hydrogen",
       promptVersion: "0.5.0",
@@ -33,10 +35,9 @@ function writeSampleRun(runDir: string, reportMd: string): void {
       draft: {
         finalized: true,
         meta: {
-          title: "demo 源码导读",
           oneLiner: "一个用于测试发布门禁的极简示例项目。",
           primaryLanguage: "TypeScript",
-          domains: ["dev-tools"],
+          domains: ["devtools"],
           difficulty: "beginner",
           coreEntrypoints: ["src/index.ts"],
           competitors: [],

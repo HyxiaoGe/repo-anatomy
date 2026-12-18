@@ -65,10 +65,11 @@ async function main(): Promise<void> {
     }
 
     const outFlagIdx = args.indexOf("--out");
-    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const slug = prepared.ownerRepo
-      ? prepared.ownerRepo.replace("/", "__")
-      : basename(resolve(target));
+    // One timestamp for the run: names the run directory and becomes the report's generation date.
+    const analyzedAt = new Date();
+    const timestamp = analyzedAt.toISOString().replace(/[:.]/g, "-");
+    const repoLabel = prepared.ownerRepo ?? basename(resolve(target));
+    const slug = prepared.ownerRepo ? prepared.ownerRepo.replace("/", "__") : repoLabel;
     const defaultOutDir = resolve(process.cwd(), ".anatomy-runs", `${timestamp}-${slug}`);
     const outDir =
       outFlagIdx !== -1 && args[outFlagIdx + 1]
@@ -133,6 +134,8 @@ async function main(): Promise<void> {
         JSON.stringify(
           {
             ownerRepo: prepared.ownerRepo,
+            repoId: prepared.repoId,
+            analyzedAt: analyzedAt.toISOString(),
             allowedHosts,
             commitSha: prepared.commitSha,
             model: `${config.provider}/${config.modelId}`,
@@ -154,6 +157,8 @@ async function main(): Promise<void> {
         modelLabel: `${config.provider}/${config.modelId}`,
         commitSha: prepared.commitSha,
         ownerRepo: prepared.ownerRepo,
+        repoLabel,
+        generatedAt: analyzedAt,
       });
       const renderIssues = findRenderedReportIssues(reportMd, allowedHosts);
       if (renderIssues.length === 0) {
@@ -188,8 +193,13 @@ async function main(): Promise<void> {
       }
 
       if (draft.meta) {
-        console.log("Title:", draft.meta.title);
         console.log("One-liner:", draft.meta.oneLiner);
+        console.log("Domains:", draft.meta.domains.join(", "));
+      }
+      if (prepared.ownerRepo && prepared.repoId === undefined) {
+        console.warn(
+          "[repo-anatomy] Warning: GitHub repo id unavailable (metadata fetch failed); publisher will refuse this run. Re-run with GITHUB_TOKEN set.",
+        );
       }
 
       if (usage.costExceeded) {

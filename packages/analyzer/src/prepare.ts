@@ -25,6 +25,8 @@ const CLONE_TIMEOUT_MS = 60_000;
 const STALE_DIR_AGE_MS = 24 * 60 * 60 * 1000;
 
 export interface ExternalRepoContext {
+  /** GitHub's numeric repository id (stable across renames and transfers). */
+  repoId?: number;
   fullName: string;
   description?: string;
   homepage?: string;
@@ -41,6 +43,8 @@ export interface PreparedRepo {
   repoDir: string;
   commitSha: string;
   ownerRepo?: string;
+  /** GitHub's numeric repository id, when GitHub metadata could be fetched. */
+  repoId?: number;
   repoHomepage?: string;
   repoBrief: string;
   /** Non-fatal problems worth surfacing to the operator (e.g. GitHub metadata unavailable). */
@@ -231,6 +235,7 @@ export async function fetchGitHubContext(
       };
     }
     const repoJson = (await repoRes.json()) as {
+      id?: number;
       full_name?: string;
       description?: string;
       homepage?: string;
@@ -257,6 +262,7 @@ export async function fetchGitHubContext(
 
     return {
       context: {
+        repoId: Number.isInteger(repoJson.id) && (repoJson.id ?? 0) > 0 ? repoJson.id : undefined,
         fullName: repoJson.full_name ?? ownerRepo,
         description: repoJson.description ?? undefined,
         homepage: repoJson.homepage || undefined,
@@ -398,6 +404,7 @@ export async function prepareRepo(
       repoDir: canonicalRepoDir,
       commitSha,
       ownerRepo,
+      repoId: externalContext?.repoId,
       repoHomepage: externalContext?.homepage,
       repoBrief,
       warnings,

@@ -26,10 +26,9 @@ afterEach(() => {
 
 const SHA = "abcdef1234567890abcdef1234567890abcdef12";
 const META = {
-  title: "demo 源码导读",
   oneLiner: "一个用于测试发布门禁的极简示例项目。",
   primaryLanguage: "TypeScript",
-  domains: ["dev-tools"],
+  domains: ["devtools"],
   difficulty: "beginner",
   coreEntrypoints: ["src/index.ts"],
   competitors: [],
@@ -38,7 +37,13 @@ const META = {
 
 function writeRun(
   reportMd: string,
-  overrides: { ownerRepo?: string | null; allowedHosts?: unknown; draft?: object } = {},
+  overrides: {
+    ownerRepo?: string | null;
+    allowedHosts?: unknown;
+    draft?: object;
+    repoId?: number | null;
+    analyzedAt?: string | null;
+  } = {},
 ): string {
   const runDir = makeTempDir("pub-run-");
   const ownerRepo = overrides.ownerRepo === null ? undefined : (overrides.ownerRepo ?? "org/demo");
@@ -46,6 +51,8 @@ function writeRun(
     join(runDir, "draft.json"),
     JSON.stringify({
       ownerRepo,
+      repoId: overrides.repoId === null ? undefined : (overrides.repoId ?? 123456789),
+      analyzedAt: overrides.analyzedAt === null ? undefined : (overrides.analyzedAt ?? "2026-12-17T16:14:07.280Z"),
       allowedHosts: overrides.allowedHosts,
       commitSha: SHA,
       model: "google/gemini-4-hydrogen",
@@ -155,6 +162,7 @@ describe("what can be published", () => {
       ...META,
       slug: "org__demo",
       ownerRepo: "org/demo",
+      repoId: 123456789,
       repoUrl: "https://github.com/org/demo",
       commitSha: SHA,
       generatedAt: "2026-12-18",
@@ -169,6 +177,37 @@ describe("what can be published", () => {
     for (const slug of ["..", "org__other", "org/demo"]) {
       expect(PublishedRepoMetaSchema.safeParse({ ...valid, slug }).success).toBe(false);
     }
+  });
+
+  it("refuses runs without GitHub's repo id or a valid analysis time", () => {
+    const cases = [{ repoId: null }, { repoId: 0 }, { analyzedAt: null }, { analyzedAt: "not a date" }];
+    for (const overrides of cases) {
+      const res = publishRunToContent({
+        runDir: writeRun(CLEAN_REPORT, overrides),
+        contentRoot: makeTempDir("pub-content-"),
+      });
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/repoId|analyzedAt/);
+    }
+  });
+
+  it("dates the report by when it was analyzed, not when it was published", () => {
+    const res = publishRunToContent({
+      runDir: writeRun(CLEAN_REPORT, { analyzedAt: "2026-12-17T23:59:00.000Z" }),
+      contentRoot: makeTempDir("pub-content-"),
+      now: new Date("2027-01-05T08:00:00Z"),
+    });
+    expect(res.ok).toBe(true);
+    expect(res.meta).toMatchObject({ generatedAt: "2026-12-17", repoId: 123456789 });
+  });
+
+  it("rejects runs whose meta uses made-up domain tags", () => {
+    const res = publishRunToContent({
+      runDir: writeRun(CLEAN_REPORT, { draft: { meta: { ...META, domains: ["dev-tools"] } } }),
+      contentRoot: makeTempDir("pub-content-"),
+    });
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain("domains");
   });
 });
 
@@ -192,7 +231,7 @@ describe("--create-pr works in an isolated worktree", () => {
     expect(res.ok).toBe(true);
     expect(res.branch).toBe("content/org__demo-20261218-010203");
     expect(res.prUrl).toBe("https://github.com/org/content/pull/1");
-    expect(prCalls[0]).toMatchObject({ base: "main", branch: res.branch, title: "content: demo 源码导读" });
+    expect(prCalls[0]).toMatchObject({ base: "main", branch: res.branch, title: "content: 添加 org/demo 源码导读" });
 
     // The pushed branch is origin/main plus exactly one commit with the two content files.
     const branch = res.branch as string;

@@ -19,7 +19,7 @@ export const GET: APIRoute = async ({ site }) => {
       const link = `${baseUrl}/repos/${meta.slug}/`;
       return [
         "    <item>",
-        `      <title>${escapeXml(meta.title)}</title>`,
+        `      <title>${escapeXml(`${meta.ownerRepo} 源码导读`)}</title>`,
         `      <link>${escapeXml(link)}</link>`,
         `      <guid>${escapeXml(link)}</guid>`,
         `      <pubDate>${new Date(meta.generatedAt).toUTCString()}</pubDate>`,
