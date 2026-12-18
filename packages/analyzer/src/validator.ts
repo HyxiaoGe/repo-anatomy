@@ -14,6 +14,7 @@ import {
   collectInlineCodeAndLinks,
   extractMermaidBlocks,
   extractMermaidNodes,
+  findLinksInCodePreservingText,
   findLinksInPlainText,
   findMarkdownSafetyIssues,
   isSafeRepoPath,
@@ -358,6 +359,21 @@ function validatePlainText(
   }
 }
 
+function validateInlineCodePlainText(
+  section: string,
+  field: string,
+  value: string,
+  errors: ValidationErrorItem[],
+): void {
+  const urls = findLinksInCodePreservingText(value);
+  if (urls.length > 0) {
+    errors.push({
+      section,
+      message: `${field} 除反引号行内代码外是纯文本字段，正文中不能包含裸网址或邮箱地址: ${urls.join(", ")}`,
+    });
+  }
+}
+
 // First path segments on github.com that are site pages, not repository owners.
 const GITHUB_RESERVED_OWNERS = new Set([
   "about", "apps", "codespaces", "collections", "contact", "enterprise", "events", "explore",
@@ -522,7 +538,7 @@ function validateVerdictEntries(
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i];
     const label = `${kind}[${i + 1}]`;
-    validatePlainText(section, `${label}.text`, entry.text, errors);
+    validateInlineCodePlainText(section, `${label}.text`, entry.text, errors);
     if (containsInlineCitation(entry.text) || findMalformedCitations(entry.text).length > 0) {
       errors.push({
         section,
@@ -727,7 +743,7 @@ export async function validateReportSubmission(
 
   if (submission.quickStart) {
     const qs = submission.quickStart;
-    validatePlainText("quickStart", "description", qs.description, errors);
+    validateInlineCodePlainText("quickStart", "description", qs.description, errors);
     if (containsInlineCitation(qs.description) || findMalformedCitations(qs.description).length > 0) {
       errors.push({
         section: "quickStart",

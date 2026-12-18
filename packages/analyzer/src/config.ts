@@ -108,6 +108,6 @@ export function loadConfig(overrides: Partial<AnalyzerConfig> = {}): AnalyzerCon
     timeoutMs:
       overrides.timeoutMs ??
       Math.floor(parsePositiveNumber(process.env.ANATOMY_TIMEOUT_MS, 600_000)),
-    promptVersion: overrides.promptVersion ?? "1.0.0",
+    promptVersion: overrides.promptVersion ?? "1.0.1",
   };
 }

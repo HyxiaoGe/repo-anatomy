@@ -129,10 +129,87 @@ export function escapeMarkdownText(text: string): string {
     .replace(ASCII_PUNCTUATION, (ch) => `\\${ch}`);
 }
 
+/**
+ * Escapes arbitrary plain text like escapeMarkdownText(), except matched backtick code spans
+ * (`foo` or ``foo ` bar``) are preserved as safe inline code spans via codeSpan().
+ * Unmatched backticks and empty backtick runs are escaped as literal backticks, while
+ * everything outside code spans remains fully escaped (no links, emphasis, headings, or HTML).
+ */
+export function escapeMarkdownPreservingCodeSpans(text: string): string {
+  const flat = text.replace(/\s*[\r\n]+\s*/g, " ");
+  let out = "";
+  let cursor = 0;
+
+  while (cursor < flat.length) {
+    const tickStart = flat.indexOf("`", cursor);
+    if (tickStart === -1) {
+      out += escapeMarkdownText(flat.slice(cursor));
+      break;
+    }
+
+    if (tickStart > cursor) {
+      out += escapeMarkdownText(flat.slice(cursor, tickStart));
+    }
+
+    let tickEnd = tickStart;
+    while (tickEnd < flat.length && flat[tickEnd] === "`") {
+      tickEnd += 1;
+    }
+    const tickLen = tickEnd - tickStart;
+
+    let searchPos = tickEnd;
+    let closeStart = -1;
+    while (searchPos < flat.length) {
+      const nextTick = flat.indexOf("`", searchPos);
+      if (nextTick === -1) break;
+      let nextEnd = nextTick;
+      while (nextEnd < flat.length && flat[nextEnd] === "`") {
+        nextEnd += 1;
+      }
+      if (nextEnd - nextTick === tickLen) {
+        closeStart = nextTick;
+        break;
+      }
+      searchPos = nextEnd;
+    }
+
+    if (closeStart === -1) {
+      out += escapeMarkdownText(flat.slice(tickStart, tickEnd));
+      cursor = tickEnd;
+      continue;
+    }
+
+    const inner = flat.slice(tickEnd, closeStart);
+    if (inner.trim().length === 0) {
+      out += escapeMarkdownText(flat.slice(tickStart, closeStart + tickLen));
+    } else {
+      const trimmed =
+        inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ")
+          ? inner.slice(1, -1)
+          : inner;
+      out += codeSpan(trimmed);
+    }
+    cursor = closeStart + tickLen;
+  }
+
+  return out;
+}
+
 /** URLs that a plain-text value would still turn into once escaped and rendered (GFM autolinks). */
 export function findLinksInPlainText(text: string): string[] {
   const urls: string[] = [];
   walk(parseMarkdown(escapeMarkdownText(text)) as unknown as MdNode, (node) => {
+    if ((node.type === "link" || node.type === "image") && typeof node.url === "string") {
+      urls.push(node.url);
+    }
+  });
+  return urls;
+}
+
+/** URLs that an inline-code-preserving plain-text value would turn into outside code spans. */
+export function findLinksInCodePreservingText(text: string): string[] {
+  const urls: string[] = [];
+  walk(parseMarkdown(escapeMarkdownPreservingCodeSpans(text)) as unknown as MdNode, (node) => {
     if ((node.type === "link" || node.type === "image") && typeof node.url === "string") {
       urls.push(node.url);
     }

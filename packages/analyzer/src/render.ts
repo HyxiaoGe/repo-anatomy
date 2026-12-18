@@ -8,6 +8,7 @@ import {
 } from "@repo-anatomy/schema";
 import {
   codeSpan,
+  escapeMarkdownPreservingCodeSpans,
   escapeMarkdownText,
   findMarkdownSafetyIssues,
   isSafeRepoPath,
@@ -71,7 +72,7 @@ function computeReadStats(readRanges: ReadRangeRecord[] = []): { files: number; 
 }
 
 function formatVerdictEntry(entry: VerdictEntry, ctx: RenderContext): string {
-  const text = escapeMarkdownText(entry.text);
+  const text = escapeMarkdownPreservingCodeSpans(entry.text);
   const badges: string[] = [];
 
   if (entry.basis === "general") {
@@ -132,7 +133,7 @@ export function renderReportMarkdown(draft: ReportDraft, ctx: RenderContext): st
       lines.push(
         "### 上手体感",
         "",
-        text(draft.quickStart.description),
+        escapeMarkdownPreservingCodeSpans(draft.quickStart.description),
         "",
         fencedCodeBlock(draft.quickStart.extractedCode, draft.quickStart.lang ?? ""),
         "",

@@ -1120,11 +1120,37 @@ describe("cold-start fact-check follow-ups", () => {
     expect(resultText(sub2)).toContain("[verdicts] strengths[1].relatedTourStep=5 超出 tour 步骤总数（共 2 步）");
     expect(state.draft.tour).toHaveLength(2); // valid tour was preserved!
 
-    // 4) Fix verdicts + submit quickStart pointing at README lines 3-7 (with outer ```toml fence and inner ```)
+    // 4a) Bare URLs outside backticks in verdicts.text are still rejected
+    const urlInVerdict = await validateReportSubmission(
+      {
+        verdicts: {
+          ...base.verdicts,
+          strengths: [
+            { ...base.verdicts.strengths[0], text: "在判断里偷塞裸外链 https://evil.example/x 会被拦截。" },
+            base.verdicts.strengths[1],
+          ],
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(urlInVerdict[0]?.message).toContain("https://evil.example/x");
+
+    // 4b) Fix verdicts + submit quickStart pointing at README lines 3-7 (with outer ```toml fence and inner ```)
     const sub3 = await runTool(tools, "submit_report", {
-      verdicts: base.verdicts,
+      verdicts: {
+        ...base.verdicts,
+        strengths: [
+          {
+            ...base.verdicts.strengths[0],
+            text: "核心引擎支持 `gemm_impl`、`Promise<T>` 与 `http://127.0.0.1:7000` 行内代码保留，同时转义 [伪造相对链接](/evil) 与 <script> 标签。",
+          },
+          base.verdicts.strengths[1],
+        ],
+      },
       quickStart: {
-        description: "最小配置只需指定服务端地址与本地转发端口：",
+        description: "最小配置只需配合 `fastapi dev` 指定服务端地址与单反引号 ` 边界：",
         source: { path: "README.md", startLine: 3, endLine: 7, symbol: "serverAddr" },
       },
       finalize: true,
@@ -1135,7 +1161,9 @@ describe("cold-start fact-check follow-ups", () => {
     expect(state.draft.quickStart?.extractedCode).toContain('serverAddr = "203.0.113.10"');
     expect(state.draft.quickStart?.extractedCode).not.toMatch(/^```toml/);
 
-    // Rendered report upgrades outer fence to ```` (4 backticks) so inner ``` cannot escape, and passes AST safety gate
+    // Rendered report upgrades outer fence to ```` (4 backticks) so inner ``` cannot escape,
+    // preserves matched inline code spans (`gemm_impl`, `Promise<T>`, `fastapi dev`) without escaping underscores/backticks,
+    // escapes everything outside backticks (unpaired `, [link](/evil), <script>), and passes AST safety gate
     const rendered = renderReportMarkdown(state.draft, {
       modelLabel: "google/gemini-4-hydrogen",
       commitSha: "0123456789abcdef0123456789abcdef01234567",
@@ -1143,6 +1171,14 @@ describe("cold-start fact-check follow-ups", () => {
       readRanges: state.readRanges,
     });
     expect(rendered).toContain("````toml\nserverAddr = \"203.0.113.10\"");
+    expect(rendered).toContain("`gemm_impl`");
+    expect(rendered).not.toContain("`gemm\\_impl`");
+    expect(rendered).toContain("`Promise<T>`");
+    expect(rendered).toContain("`http://127.0.0.1:7000`");
+    expect(rendered).toContain("`fastapi dev`");
+    expect(rendered).toContain("单反引号 \\` 边界");
+    expect(rendered).toContain("\\[伪造相对链接\\]\\(\\/evil\\)");
+    expect(rendered).toContain("\\<script\\>");
     expect(rendered).toContain("实际精读 **2 个仓库文件");
     expect(rendered).toContain("→ 源码 Step 1");
     expect(rendered).toContain("→ 亮点 1");
