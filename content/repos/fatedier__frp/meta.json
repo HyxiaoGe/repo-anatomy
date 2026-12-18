@@ -1,0 +1,36 @@
+{
+  "oneLiner": "用 Go 编写的高性能反向代理与内网穿透工具，支持 TCP/UDP/HTTP/HTTPS 及 P2P 模式。",
+  "primaryLanguage": "Go",
+  "domains": [
+    "networking"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "cmd/frps/root.go",
+    "cmd/frpc/main.go",
+    "server/service.go",
+    "server/control.go",
+    "client/service.go",
+    "client/control.go",
+    "server/proxy/proxy.go",
+    "pkg/msg/handler.go"
+  ],
+  "competitors": [
+    "rapiz1/rathole",
+    "ehang-io/nps",
+    "cloudflare/cloudflared",
+    "jpillora/chisel",
+    "inconshreveable/ngrok"
+  ],
+  "lang": "zh-CN",
+  "slug": "fatedier__frp",
+  "ownerRepo": "fatedier/frp",
+  "repoId": 48378947,
+  "repoUrl": "https://github.com/fatedier/frp",
+  "commitSha": "c05d14aa566b2e40727842a13433b8d965cd33f0",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.0",
+  "costUsd": 0.1542,
+  "hasMermaid": true
+}
