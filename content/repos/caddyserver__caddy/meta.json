@@ -1,0 +1,35 @@
+{
+  "oneLiner": "Go 编写的高可扩展 HTTP/1-2-3 Web 服务器与反向代理平台，以默认自动 HTTPS、动态 JSON API 热更新和模块化生命周期管理为核心特色。",
+  "primaryLanguage": "Go",
+  "domains": [
+    "networking"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "caddy.go",
+    "context.go",
+    "admin.go",
+    "modules/caddyhttp/app.go",
+    "modules/caddyhttp/server.go",
+    "modules/caddytls/tls.go",
+    "caddyconfig/caddyfile/adapter.go",
+    "cmd/caddy/main.go"
+  ],
+  "competitors": [
+    "nginx/nginx",
+    "traefik/traefik",
+    "envoyproxy/envoy",
+    "haproxy/haproxy"
+  ],
+  "lang": "zh-CN",
+  "slug": "caddyserver__caddy",
+  "ownerRepo": "caddyserver/caddy",
+  "repoId": 29207621,
+  "repoUrl": "https://github.com/caddyserver/caddy",
+  "commitSha": "23ef0d17ecbf79da414e48e2918886d4d1356d34",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1758,
+  "hasMermaid": true
+}
