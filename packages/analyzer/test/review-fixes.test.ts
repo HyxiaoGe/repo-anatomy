@@ -160,11 +160,14 @@ describe("P1: markdown safety is checked on the parsed tree", () => {
 
   it.each([
     ["protocol-relative link", "官方镜像 [下载](//evil.com/x)"],
+    ["plain http: link even to github.com", "明文链接 [仓库](http://github.com/org/repo)"],
     ["GFM www autolink", "下载地址 www.evil.com/setup"],
     ["javascript: link", "[点击](javascript:alert(1))"],
     ["uppercase scheme", "[下载](HTTPS://EVIL.COM/x)"],
     ["reference definition", "[文档][1]\n\n[1]: https://evil.com/docs"],
     ["image from another host", "![logo](https://evil.com/p.png)"],
+    ["image even from allowlisted github.com", "![badge](https://github.com/org/repo/raw/main/p.png)"],
+    ["reference-style image from github.com", "![badge][img]\n\n[img]: https://github.com/org/repo/p.png"],
     ["angle-bracket autolink", "<https://evil.com>"],
     ["GFM email autolink", "联系 a@evil.com"],
     ["inline HTML", "说明 <img src=x onerror=alert(1)>"],

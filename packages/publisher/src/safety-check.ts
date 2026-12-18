@@ -62,10 +62,11 @@ export function checkMarkdownSafety(
       );
       return;
     }
-    if (
-      (node.type === "link" || node.type === "image" || node.type === "definition") &&
-      typeof node.url === "string"
-    ) {
+    if (node.type === "image" || node.type === "imageReference") {
+      issues.push(`Markdown images disallowed (${where}): ${node.url ?? ""}`);
+      return;
+    }
+    if ((node.type === "link" || node.type === "definition") && typeof node.url === "string") {
       let parsed: URL;
       try {
         parsed = new URL(node.url);
@@ -73,7 +74,7 @@ export function checkMarkdownSafety(
         issues.push(`Disallowed relative/malformed URL (${where}): ${node.url}`);
         return;
       }
-      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      if (parsed.protocol !== "https:") {
         issues.push(`Disallowed URL protocol (${where}): ${parsed.protocol}`);
         return;
       }

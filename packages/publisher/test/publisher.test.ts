@@ -133,4 +133,18 @@ describe("packages/publisher", () => {
     expect(blocked.ok).toBe(false);
     expect(blocked.safetyIssues?.join("\n")).toContain("Unsafe Mermaid directive");
   });
+
+  it("rejects http: links and Markdown images even when pointing to github.com", () => {
+    const httpDir = makeTempDir("pub-http-");
+    writeSampleRun(httpDir, "# demo\n\n[plain](http://github.com/org/demo)\n");
+    const httpRes = publishRunToContent({ runDir: httpDir, contentRoot: makeTempDir("pub-c3-") });
+    expect(httpRes.ok).toBe(false);
+    expect(httpRes.safetyIssues?.join("\n")).toContain("http:");
+
+    const imgDir = makeTempDir("pub-img-");
+    writeSampleRun(imgDir, "# demo\n\n![pixel](https://github.com/org/demo/raw/main/a.png)\n");
+    const imgRes = publishRunToContent({ runDir: imgDir, contentRoot: makeTempDir("pub-c4-") });
+    expect(imgRes.ok).toBe(false);
+    expect(imgRes.safetyIssues?.join("\n")).toContain("Markdown images disallowed");
+  });
 });

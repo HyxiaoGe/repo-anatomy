@@ -50,8 +50,8 @@ export function checkUrl(url: string, allowedHosts: ReadonlySet<string>): string
   } catch {
     return `链接必须是完整的 https:// 地址（不支持相对链接或省略协议的 //host 写法）: ${url}`;
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    return `不允许的链接协议 ${parsed.protocol} : ${url}`;
+  if (parsed.protocol !== "https:") {
+    return `不允许的链接协议 ${parsed.protocol}（仅允许 https://）: ${url}`;
   }
   const host = parsed.hostname.toLowerCase();
   if (!allowedHosts.has(host)) {
@@ -79,8 +79,12 @@ export function findMarkdownSafetyIssues(
       );
       return;
     }
+    if (node.type === "image" || node.type === "imageReference") {
+      issues.push(`禁止在报告中嵌入外部或 Markdown 图片（${where}）: ${node.url ?? ""}`);
+      return;
+    }
     if (
-      (node.type === "link" || node.type === "image" || node.type === "definition") &&
+      (node.type === "link" || node.type === "definition") &&
       typeof node.url === "string"
     ) {
       const problem = checkUrl(node.url, allowedHosts);

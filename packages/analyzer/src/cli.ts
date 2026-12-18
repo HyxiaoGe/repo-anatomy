@@ -71,13 +71,6 @@ async function main(): Promise<void> {
     }
 
     const allowedHosts: string[] = [];
-    if (prepared.repoHomepage) {
-      try {
-        allowedHosts.push(new URL(prepared.repoHomepage).hostname);
-      } catch {
-        // Ignore invalid homepage URL
-      }
-    }
 
     const outFlagIdx = args.indexOf("--out");
     // One timestamp for the run: names the run directory and becomes the report's generation date.

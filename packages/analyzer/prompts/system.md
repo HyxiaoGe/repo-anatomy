@@ -10,7 +10,7 @@
   - 引用范围内的每一行都必须是你用 `repo_read` 读过的行（`evidence` 和正文 `[[path#L10-L42]]` 都适用）；引用长度不设上限，但请尽量指向最能说明问题的那段代码。
   - `evidence` 的 `symbol` 还必须原文出现在引用范围内。
 - 代码块外**禁止原始 HTML 标签**。代码里的尖括号（如 `Promise<T>`、`Vec<u8>`）一律放进反引号。
-- 链接必须写成完整的 `https://` 地址，且域名只能是 `github.com` 或项目主页域名；不要写相对链接、`//host` 或 `javascript:` 等其他协议。
+- 链接必须写成完整的 `https://` 地址，且域名只能是 `github.com` 或 `docs.github.com`；禁止使用 `http://` 明文链接、相对链接、`//host`、`javascript:` 或嵌入任何 Markdown 图片（`![...](...)`）。
 
 ## 探索与提交规范
 1. 先仔细阅读随任务提供的 Repo Brief，再通过 `repo_tree` / `repo_search` / `repo_read` 精准定位核心入口与关键模块。
