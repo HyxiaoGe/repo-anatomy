@@ -1,0 +1,32 @@
+{
+  "oneLiner": "跨平台异步 I/O 核心库，以统一事件循环抽象封装 epoll、kqueue 与 IOCP，为 Node.js 等运行时提供底层异步基石。",
+  "primaryLanguage": "C",
+  "domains": [
+    "systems",
+    "networking"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "include/uv.h",
+    "src/unix/core.c",
+    "src/win/core.c",
+    "src/threadpool.c",
+    "src/timer.c",
+    "src/queue.h"
+  ],
+  "competitors": [
+    "libevent/libevent",
+    "boostorg/asio"
+  ],
+  "lang": "zh-CN",
+  "slug": "libuv__libuv",
+  "ownerRepo": "libuv/libuv",
+  "repoId": 14812739,
+  "repoUrl": "https://github.com/libuv/libuv",
+  "commitSha": "3d2c5a560f3a20c56a88efdcac93be21fe740596",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1726,
+  "hasMermaid": true
+}
