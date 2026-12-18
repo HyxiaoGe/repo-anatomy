@@ -8,7 +8,7 @@
     "build": "astro build && pagefind --site dist",
     "preview": "astro preview",
     "typecheck": "astro check",
-    "test": "node -e \"console.log('@repo-anatomy/site: ok')\""
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "@repo-anatomy/schema": "workspace:*",

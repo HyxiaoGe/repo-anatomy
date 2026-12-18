@@ -102,9 +102,14 @@ const splitRepo = (ownerRepo: string) => {
   <p id="no-results" class="empty" hidden>没有匹配的导读，换个关键词试试。</p>
 
   <script>
+    interface PagefindResultData {
+      url: string;
+      sub_results?: Array<{ url: string }>;
+    }
+
     interface PagefindApi {
       init?: () => Promise<void>;
-      search: (query: string) => Promise<{ results: Array<{ data: () => Promise<{ url: string }> }> } | null>;
+      search: (query: string) => Promise<{ results: Array<{ data: () => Promise<PagefindResultData> }> } | null>;
     }
 
     const state = { lang: "", domain: "", query: "" };
@@ -112,8 +117,9 @@ const splitRepo = (ownerRepo: string) => {
     const searchInput = document.getElementById("search-input") as HTMLInputElement | null;
     const noResults = document.getElementById("no-results");
 
-    // Report URLs that Pagefind's full-text index matched for the current query (null: not available).
-    let fullTextMatches: Set<string> | null = null;
+    // Maps normalized report URL ("/repos/foo/") -> deepest matched sub-result URL ("/repos/foo/#sec-7-2")
+    // so searching a source-layer symbol opens the Code tab directly at the matched section.
+    let fullTextMatches: Map<string, string> | null = null;
     let pagefind: Promise<PagefindApi | null> | null = null;
     let searchSeq = 0;
 
@@ -130,30 +136,48 @@ const splitRepo = (ownerRepo: string) => {
     }
 
     function normalizeUrl(url: string): string {
-      const path = url.replace(/index\.html$/, "").replace(/\.html$/, "/");
-      return path.endsWith("/") ? path : `${path}/`;
+      const [rawPath, hash] = url.split("#");
+      const path = rawPath.replace(/index\.html$/, "").replace(/\.html$/, "/");
+      const cleanPath = path.endsWith("/") ? path : `${path}/`;
+      return hash ? `${cleanPath}#${hash}` : cleanPath;
     }
 
     async function runFullTextSearch(query: string) {
       const seq = ++searchSeq;
       const api = query.trim() ? await loadPagefind() : null;
       const found = api ? await api.search(query) : null;
-      const urls = found ? await Promise.all(found.results.map((r) => r.data().then((d) => normalizeUrl(d.url)))) : null;
+      const pairs = found
+        ? await Promise.all(
+            found.results.map(async (r) => {
+              const d = await r.data();
+              const baseUrl = normalizeUrl(d.url.split("#")[0]);
+              const subUrl = d.sub_results?.[0]?.url ? normalizeUrl(d.sub_results[0].url) : baseUrl;
+              return [baseUrl, subUrl] as const;
+            }),
+          )
+        : null;
       if (seq !== searchSeq) return; // a newer query is in flight
-      fullTextMatches = urls ? new Set(urls) : null;
+      fullTextMatches = pairs ? new Map(pairs) : null;
       applyFilters();
     }
 
     function applyFilters() {
       const q = state.query.trim().toLowerCase();
       for (const card of cards) {
+        const baseHref = card.dataset.href ?? "";
         const matchLang = !state.lang || card.dataset.lang === state.lang;
         const cardDomains = (card.dataset.domains ?? "").split(",");
         const matchDomain = !state.domain || cardDomains.includes(state.domain);
         const matchMeta = (card.dataset.search ?? "").includes(q);
-        const matchFullText = fullTextMatches?.has(card.dataset.href ?? "") ?? false;
+        const subHref = fullTextMatches?.get(baseHref);
+        const matchFullText = subHref !== undefined;
         const matchQuery = !q || matchMeta || matchFullText;
         card.style.display = matchLang && matchDomain && matchQuery ? "" : "none";
+
+        const titleLink = card.querySelector<HTMLAnchorElement>(".repo-card-title a");
+        if (titleLink) {
+          titleLink.href = q && !matchMeta && subHref ? subHref : baseHref;
+        }
       }
       if (noResults) noResults.hidden = cards.length === 0 || cards.some((c) => c.style.display !== "none");
     }

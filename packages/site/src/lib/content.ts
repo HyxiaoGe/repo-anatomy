@@ -4,7 +4,7 @@ import {
   PublishedRepoMetaSchema,
   type PublishedRepoMeta,
 } from "@repo-anatomy/schema";
-import type { Element, ElementContent, Root as HastRoot } from "hast";
+import type { Element, ElementContent, Root as HastRoot, RootContent, Text } from "hast";
 import type { Root } from "mdast";
 import rehypeSanitize, { defaultSchema, type Options as SanitizeOptions } from "rehype-sanitize";
 import rehypeStringify from "rehype-stringify";
@@ -14,12 +14,27 @@ import remarkParse from "remark-parse";
 import remarkRehype from "remark-rehype";
 import { unified } from "unified";
 
+export type ReportLayer = "overview" | "code";
+
 export interface TocEntry {
   id: string;
   depth: 2 | 3;
   /** Section number ("01") for h2, prefix ("Step 1", "亮点 2") for h3 when the heading has one. */
   label?: string;
   text: string;
+  /** Set on dual-layer reports so the outline sidebar filters to the active tab. */
+  layer?: ReportLayer;
+}
+
+export interface DualLayerContent {
+  overviewHtml: string;
+  codeHtml: string;
+  overviewMinutes: number;
+  codeMinutes: number;
+  overviewCitations: number;
+  codeCitations: number;
+  tourStepCount: number;
+  gemCount: number;
 }
 
 export interface LoadedRepoEntry {
@@ -30,9 +45,14 @@ export interface LoadedRepoEntry {
   /** Source links pinned to the analyzed commit. */
   citations: number;
   readingMinutes: number;
+  /** Present on dual-layer (v1.0+) reports; undefined on legacy single-layer reports. */
+  dualLayer?: DualLayerContent;
 }
 
-const CONTENT_REPOS_DIR = resolve(process.cwd(), "../../content/repos");
+const CONTENT_REPOS_DIR = resolve(
+  process.cwd(),
+  process.env.ANATOMY_CONTENT_DIR ?? "../../content/repos",
+);
 
 // Preserve class="language-*" on <code> so client-side Mermaid can find mermaid blocks
 const sanitizeSchema: SanitizeOptions = {
@@ -105,14 +125,19 @@ function rehypeWrapTables() {
   return (tree: HastRoot) => wrap(tree);
 }
 
-function textOf(node: ElementContent): string {
+function textOf(node: RootContent | ElementContent): string {
   if (node.type === "text") return node.value;
   if (node.type === "element") return node.children.map(textOf).join("");
   return "";
 }
 
 function span(className: string, text: string): Element {
-  return { type: "element", tagName: "span", properties: { className: [className] }, children: [{ type: "text", value: text }] };
+  return {
+    type: "element",
+    tagName: "span",
+    properties: { className: [className] },
+    children: [{ type: "text", value: text }],
+  };
 }
 
 // report.md section headings are "## 1. 标题"; tour and gem headings are "### Step 1：…" / "### 亮点 1：…".
@@ -122,64 +147,370 @@ const H3_PREFIX = /^((?:Step|亮点)\s*\d+)[：:]\s*/;
 interface Outline {
   toc: TocEntry[];
   citations: number;
+  dualLayer?: DualLayerContent;
+}
+
+const htmlSerializer = unified().use(rehypeStringify);
+
+function serializeHastChildren(children: RootContent[]): string {
+  return String(htmlSerializer.stringify({ type: "root", children }));
+}
+
+/** Rough reading time: about 400 Chinese characters or 200 other words a minute. */
+export function readingMinutes(text: string): number {
+  const cjk = (text.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  const words = (text.replace(/[\u4e00-\u9fff]/g, " ").match(/[A-Za-z0-9_]+/g) ?? []).length;
+  return Math.max(1, Math.round(cjk / 400 + words / 200));
+}
+
+/**
+ * Finds the top-level `<hr>` that separates Layer 1 (overview) from Layer 2 (code deep dive)
+ * in dual-layer reports. Returns -1 for legacy single-layer reports.
+ */
+function findDualLayerSplitIndex(children: RootContent[]): number {
+  for (let i = 0; i < children.length; i++) {
+    const node = children[i];
+    if (node.type !== "element" || node.tagName !== "hr") continue;
+
+    const hasOverviewH2 = children
+      .slice(0, i)
+      .some((n) => n.type === "element" && n.tagName === "h2");
+    if (!hasOverviewH2) continue;
+
+    const after = children.slice(i + 1).filter((n) => !(n.type === "text" && !n.value.trim()));
+    const firstAfter = after[0];
+    const firstAfterIsBanner =
+      firstAfter?.type === "element" &&
+      firstAfter.tagName === "blockquote" &&
+      textOf(firstAfter).trim().startsWith("以下为源码深度解读部分");
+    const firstCodeH2 = after.find(
+      (n): n is Element => n.type === "element" && n.tagName === "h2",
+    );
+    const hasCodeLayerH2 =
+      firstCodeH2 !== undefined &&
+      (textOf(firstCodeH2).includes("源码级架构") || textOf(firstCodeH2).includes("源码阅读路线"));
+
+    if (firstAfterIsBanner || hasCodeLayerH2) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+function mergeAdjacentTextNodes(nodes: ElementContent[]): ElementContent[] {
+  const merged: ElementContent[] = [];
+  for (const node of nodes) {
+    const prev = merged[merged.length - 1];
+    if (node.type === "text" && prev?.type === "text") {
+      prev.value += node.value;
+    } else {
+      merged.push(node.type === "text" ? { ...node } : node);
+    }
+  }
+  return merged;
+}
+
+/** Splits top-level children of verdict `<em>` on `" · "` without touching text inside `<code>`/`<a>`. */
+function splitVerdictBadgeSegments(children: ElementContent[]): ElementContent[][] {
+  const normalized = mergeAdjacentTextNodes(children);
+  const segments: ElementContent[][] = [[]];
+
+  for (const child of normalized) {
+    if (child.type !== "text" || !child.value.includes(" · ")) {
+      segments[segments.length - 1].push(child);
+      continue;
+    }
+    const parts = child.value.split(" · ");
+    parts.forEach((part, idx) => {
+      if (idx > 0) segments.push([]);
+      if (part.length > 0) {
+        segments[segments.length - 1].push({ type: "text", value: part });
+      }
+    });
+  }
+
+  return segments.filter((seg) => seg.some((n) => textOf(n).trim().length > 0));
+}
+
+function trimEdgeWhitespace(nodes: ElementContent[]): ElementContent[] {
+  const copy = nodes.map((n) => (n.type === "text" ? ({ ...n } as Text) : n));
+  while (copy.length > 0 && copy[0].type === "text") {
+    copy[0].value = copy[0].value.replace(/^\s+/, "");
+    if (copy[0].value.length === 0) copy.shift();
+    else break;
+  }
+  while (copy.length > 0 && copy[copy.length - 1].type === "text") {
+    const last = copy[copy.length - 1] as Text;
+    last.value = last.value.replace(/\s+$/, "");
+    if (last.value.length === 0) copy.pop();
+    else break;
+  }
+  return copy;
+}
+
+function buildVerdictMetaElement(
+  em: Element,
+  stepHeadingIds: ReadonlyMap<number, string>,
+  gemHeadingIds: ReadonlyMap<number, string>,
+): Element | null {
+  const rawText = textOf(em).trim();
+  if (
+    !rawText.startsWith("源码依据：") &&
+    !rawText.startsWith("文档依据：") &&
+    !rawText.startsWith("依据：经验判断")
+  ) {
+    return null;
+  }
+
+  const segments = splitVerdictBadgeSegments(em.children);
+  if (segments.length === 0) return null;
+
+  const metaChildren: ElementContent[] = [];
+  const firstSeg = trimEdgeWhitespace(segments[0]);
+  const firstLead = firstSeg[0]?.type === "text" ? firstSeg[0].value : "";
+
+  if (firstLead.startsWith("源码依据：") || firstLead.startsWith("文档依据：")) {
+    const isSource = firstLead.startsWith("源码依据：");
+    const prefix = isSource ? "源码依据：" : "文档依据：";
+    const badgeLabel = isSource ? "源码依据" : "文档依据";
+    const rest: ElementContent[] = [...firstSeg];
+    const firstText = { ...(rest[0] as Text), value: firstLead.slice(prefix.length) };
+    if (firstText.value.length > 0) rest[0] = firstText;
+    else rest.shift();
+
+    metaChildren.push({
+      type: "element",
+      tagName: "details",
+      properties: { className: ["verdict-evidence"] },
+      children: [
+        {
+          type: "element",
+          tagName: "summary",
+          properties: {
+            className: [
+              "verdict-badge",
+              isSource ? "verdict-badge-source" : "verdict-badge-docs",
+            ],
+          },
+          children: [{ type: "text", value: badgeLabel }],
+        },
+        {
+          type: "element",
+          tagName: "span",
+          properties: { className: ["verdict-cites"] },
+          children: trimEdgeWhitespace(rest),
+        },
+      ],
+    });
+  } else if (textOf({ type: "element", tagName: "span", properties: {}, children: firstSeg }).trim() === "依据：经验判断") {
+    metaChildren.push({
+      type: "element",
+      tagName: "span",
+      properties: { className: ["verdict-badge", "verdict-badge-general"] },
+      children: [{ type: "text", value: "经验判断" }],
+    });
+  } else {
+    return null;
+  }
+
+  for (const seg of segments.slice(1)) {
+    const segText = seg.map(textOf).join("").trim();
+    const stepMatch = /^→\s*源码\s*Step\s*(\d+)$/i.exec(segText);
+    const gemMatch = /^→\s*亮点\s*(\d+)$/.exec(segText);
+    const targetId = stepMatch
+      ? stepHeadingIds.get(Number(stepMatch[1]))
+      : gemMatch
+        ? gemHeadingIds.get(Number(gemMatch[1]))
+        : undefined;
+
+    if (targetId) {
+      metaChildren.push({
+        type: "element",
+        tagName: "a",
+        properties: {
+          href: `#${targetId}`,
+          className: ["verdict-jump"],
+          "data-jump-layer": "code",
+        },
+        children: [{ type: "text", value: segText }],
+      });
+    } else if (segText) {
+      metaChildren.push({
+        type: "element",
+        tagName: "span",
+        properties: { className: ["verdict-jump"] },
+        children: [{ type: "text", value: segText }],
+      });
+    }
+  }
+
+  return {
+    type: "element",
+    tagName: "div",
+    properties: { className: ["verdict-meta"] },
+    children: metaChildren,
+  };
+}
+
+function enhanceVerdictLists(
+  nodes: RootContent[],
+  stepHeadingIds: ReadonlyMap<number, string>,
+  gemHeadingIds: ReadonlyMap<number, string>,
+): void {
+  const findLastElementIndex = (arr: ElementContent[]): number => {
+    for (let i = arr.length - 1; i >= 0; i--) {
+      const n = arr[i];
+      if (n.type === "text" && !n.value.trim()) continue;
+      return n.type === "element" ? i : -1;
+    }
+    return -1;
+  };
+
+  const stripTrailingWhitespace = (arr: ElementContent[]) => {
+    while (arr.length > 0 && arr[arr.length - 1].type === "text") {
+      const t = arr[arr.length - 1] as Text;
+      t.value = t.value.replace(/\s+$/, "");
+      if (!t.value) arr.pop();
+      else break;
+    }
+  };
+
+  const visit = (node: RootContent | ElementContent) => {
+    if (node.type !== "element") return;
+    if (node.tagName === "li") {
+      const lastIdx = findLastElementIndex(node.children);
+      const lastChild = lastIdx >= 0 ? (node.children[lastIdx] as Element) : undefined;
+
+      if (lastChild?.tagName === "em") {
+        const metaEl = buildVerdictMetaElement(lastChild, stepHeadingIds, gemHeadingIds);
+        if (metaEl) {
+          node.children.splice(lastIdx, 1);
+          stripTrailingWhitespace(node.children);
+          node.children.push(metaEl);
+          return;
+        }
+      } else if (lastChild?.tagName === "p") {
+        const pLastIdx = findLastElementIndex(lastChild.children);
+        const pLast = pLastIdx >= 0 ? (lastChild.children[pLastIdx] as Element) : undefined;
+        if (pLast?.tagName === "em") {
+          const metaEl = buildVerdictMetaElement(pLast, stepHeadingIds, gemHeadingIds);
+          if (metaEl) {
+            lastChild.children.splice(pLastIdx, 1);
+            stripTrailingWhitespace(lastChild.children);
+            node.children.push(metaEl);
+            return;
+          }
+        }
+      }
+    }
+    for (const child of node.children) visit(child);
+  };
+
+  for (const n of nodes) visit(n);
 }
 
 /**
  * Gives h2/h3 stable ids (sec-1, sec-1-2) for the outline sidebar, splits the section number or
- * Step/亮点 prefix into its own span for styling, and marks commit-pinned source links as citations.
- * Runs after rehype-sanitize, so the ids and classes come from us and not from report content.
+ * Step/亮点 prefix into its own span for styling, marks commit-pinned source links as citations,
+ * and splits dual-layer reports into Overview + Code tabs with folded evidence & cross-layer jump links.
+ * Runs after rehype-sanitize, so all ids, classes, <details>, and anchor links come strictly from us.
  */
 function rehypeOutline(outline: Outline) {
   return (tree: HastRoot) => {
+    const splitIdx = findDualLayerSplitIndex(tree.children);
+    const isDual = splitIdx !== -1;
+
     let h2 = 0;
     let h3 = 0;
-    const visit = (parent: HastRoot | Element) => {
-      for (const child of parent.children) {
-        if (child.type !== "element") continue;
-        if (child.tagName === "h2" || child.tagName === "h3") {
-          const depth = child.tagName === "h2" ? 2 : 3;
-          if (depth === 2) {
-            h2 += 1;
-            h3 = 0;
-          } else {
-            h3 += 1;
-          }
-          const id = depth === 2 ? `sec-${h2}` : `sec-${h2}-${h3}`;
-          child.properties = { ...child.properties, id };
+    let overviewCitations = 0;
+    let codeCitations = 0;
+    const stepHeadingIds = new Map<number, string>();
+    const gemHeadingIds = new Map<number, string>();
 
-          const first = child.children[0];
-          const pattern = depth === 2 ? H2_NUMBER : H3_PREFIX;
-          const match = first?.type === "text" ? pattern.exec(first.value) : null;
-          let label: string | undefined;
-          if (first?.type === "text" && match) {
-            label = depth === 2 ? match[1].padStart(2, "0") : match[1];
-            first.value = first.value.slice(match[0].length);
-            child.children.unshift(span(depth === 2 ? "h-num" : "h-badge", label));
-          }
-          const text = child.children.slice(label ? 1 : 0).map(textOf).join("").trim();
-          outline.toc.push({ id, depth, label, text });
-          continue;
+    const visitNode = (node: RootContent | ElementContent, layer?: ReportLayer) => {
+      if (node.type !== "element") return;
+      if (node.tagName === "h2" || node.tagName === "h3") {
+        const depth = node.tagName === "h2" ? 2 : 3;
+        if (depth === 2) {
+          h2 += 1;
+          h3 = 0;
+        } else {
+          h3 += 1;
         }
-        if (child.tagName === "a") {
-          const href = String(child.properties?.href ?? "");
-          const onlyCode = child.children.length === 1 && child.children[0].type === "element" && child.children[0].tagName === "code";
-          if (href.startsWith("https://github.com/") && href.includes("/blob/") && onlyCode) {
-            outline.citations += 1;
-            child.properties = { ...child.properties, className: ["cite"] };
+        const id = depth === 2 ? `sec-${h2}` : `sec-${h2}-${h3}`;
+        node.properties = { ...node.properties, id };
+
+        const first = node.children[0];
+        const pattern = depth === 2 ? H2_NUMBER : H3_PREFIX;
+        const match = first?.type === "text" ? pattern.exec(first.value) : null;
+        let label: string | undefined;
+        if (first?.type === "text" && match) {
+          label = depth === 2 ? match[1].padStart(2, "0") : match[1];
+          first.value = first.value.slice(match[0].length);
+          node.children.unshift(span(depth === 2 ? "h-num" : "h-badge", label));
+
+          if (layer === "code" && depth === 3) {
+            const stepMatch = /^Step\s*(\d+)$/i.exec(label);
+            const gemMatch = /^亮点\s*(\d+)$/.exec(label);
+            if (stepMatch) stepHeadingIds.set(Number(stepMatch[1]), id);
+            if (gemMatch) gemHeadingIds.set(Number(gemMatch[1]), id);
           }
-          continue;
         }
-        visit(child);
+        const text = node.children.slice(label ? 1 : 0).map(textOf).join("").trim();
+        outline.toc.push({ id, depth, label, text, ...(layer ? { layer } : {}) });
+        return;
       }
+      if (node.tagName === "a") {
+        const href = String(node.properties?.href ?? "");
+        const onlyCode =
+          node.children.length === 1 &&
+          node.children[0].type === "element" &&
+          node.children[0].tagName === "code";
+        if (href.startsWith("https://github.com/") && href.includes("/blob/") && onlyCode) {
+          outline.citations += 1;
+          if (layer === "overview") overviewCitations += 1;
+          else if (layer === "code") codeCitations += 1;
+          node.properties = { ...node.properties, className: ["cite"] };
+        }
+        return;
+      }
+      for (const child of node.children) visitNode(child, layer);
     };
-    visit(tree);
+
+    tree.children.forEach((child, idx) => {
+      if (isDual && idx === splitIdx) return;
+      const layer: ReportLayer | undefined = isDual
+        ? idx < splitIdx
+          ? "overview"
+          : "code"
+        : undefined;
+      visitNode(child, layer);
+    });
+
+    if (isDual) {
+      const overviewNodes = tree.children.slice(0, splitIdx);
+      const codeNodes = tree.children.slice(splitIdx + 1);
+      enhanceVerdictLists(overviewNodes, stepHeadingIds, gemHeadingIds);
+
+      outline.dualLayer = {
+        overviewHtml: serializeHastChildren(overviewNodes),
+        codeHtml: serializeHastChildren(codeNodes),
+        overviewMinutes: readingMinutes(overviewNodes.map(textOf).join(" ")),
+        codeMinutes: readingMinutes(codeNodes.map(textOf).join(" ")),
+        overviewCitations,
+        codeCitations,
+        tourStepCount: stepHeadingIds.size,
+        gemCount: gemHeadingIds.size,
+      };
+    }
   };
 }
 
-interface RenderedReport {
+export interface RenderedReport {
   html: string;
   toc: TocEntry[];
   citations: number;
+  dualLayer?: DualLayerContent;
 }
 
 // Parser plugins must match the analyzer and publisher safety checks (markdown-safety.ts,
@@ -198,13 +529,6 @@ export async function renderSafeMarkdown(markdown: string): Promise<RenderedRepo
     .use(rehypeStringify)
     .process(markdown);
   return { html: String(file), ...outline };
-}
-
-/** Rough reading time: about 400 Chinese characters or 200 other words a minute. */
-function readingMinutes(markdown: string): number {
-  const cjk = (markdown.match(/[\u4e00-\u9fff]/g) ?? []).length;
-  const words = (markdown.replace(/[\u4e00-\u9fff]/g, " ").match(/[A-Za-z0-9_]+/g) ?? []).length;
-  return Math.max(1, Math.round(cjk / 400 + words / 200));
 }
 
 let cachedEntries: Promise<LoadedRepoEntry[]> | null = null;

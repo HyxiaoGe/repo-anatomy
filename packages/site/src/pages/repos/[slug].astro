@@ -17,7 +17,7 @@ interface Props {
 }
 
 const { entry } = Astro.props;
-const { meta, html, toc, citations, readingMinutes } = entry;
+const { meta, html, toc, citations, readingMinutes, dualLayer } = entry;
 const [owner, name] = meta.ownerRepo.split("/");
 const sha7 = meta.commitSha.slice(0, 7);
 // Entry paths and competitors were validated during analysis; encode path segments anyway.
@@ -26,23 +26,31 @@ const blobUrl = (path: string) =>
     .split("/")
     .map((s) => encodeURIComponent(s).replace(/\(/g, "%28").replace(/\)/g, "%29"))
     .join("/")}`;
+const pageTitle = dualLayer
+  ? `${meta.ownerRepo} 项目透视与源码解读 — repo-anatomy`
+  : `${meta.ownerRepo} 源码导读 — repo-anatomy`;
 ---
 
-<BaseLayout title={`${meta.ownerRepo} 源码导读 — repo-anatomy`} description={meta.oneLiner}>
+<BaseLayout title={pageTitle} description={meta.oneLiner}>
   <div class="progress" aria-hidden="true"><span></span></div>
-  <div class="report-layout">
+  <div
+    class:list={["report-layout", dualLayer && "is-dual"]}
+    data-active-tab={dualLayer ? "overview" : undefined}
+  >
     <article class="report" data-pagefind-body>
       <nav class="crumbs" aria-label="位置" data-pagefind-ignore>
         <a href="/">~/repos</a><span class="sep">/</span>{owner}<span class="sep">/</span>{name}
       </nav>
 
-      <!-- The header comes from meta.json; the report body (html) starts at its first section. -->
+      <!-- The header comes from meta.json; the report body starts at its first section. -->
       <header class="report-header">
         <h1><span class="title-owner">{owner}/</span><span class="grad">{name}</span></h1>
         <p class="report-lead">{meta.oneLiner}</p>
         <div class="report-tags">
           <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
-          <span class={`diff diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+          <span class={`diff diff-${meta.difficulty}`}>
+            {dualLayer ? `源码${DIFFICULTY_LABELS[meta.difficulty]}` : DIFFICULTY_LABELS[meta.difficulty]}
+          </span>
           <div class="tags">
             {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
           </div>
@@ -51,61 +59,189 @@ const blobUrl = (path: string) =>
 
         <div class="term">
           <div class="term-bar"><i></i><i></i><i></i><span>anatomy info {meta.ownerRepo}</span></div>
-          <dl class="term-body">
-            <div>
-              <dt>commit</dt>
-              <dd>
-                <a href={`${meta.repoUrl}/tree/${meta.commitSha}`} target="_blank" rel="noopener noreferrer"><code>{sha7}</code></a>
-                <span class="dim">分析于 {meta.generatedAt}</span>
-              </dd>
-            </div>
-            <div>
-              <dt>entry</dt>
-              <dd>
-                {meta.coreEntrypoints.map((path) => (
-                  <a href={blobUrl(path)} target="_blank" rel="noopener noreferrer"><code>{path}</code></a>
-                ))}
-              </dd>
-            </div>
-            {meta.competitors.length > 0 && (
+          {dualLayer ? (
+            <dl class="term-body">
               <div>
-                <dt>similar</dt>
+                <dt>commit</dt>
                 <dd>
-                  {meta.competitors.map((repo) => (
-                    <a href={`https://github.com/${repo}`} target="_blank" rel="noopener noreferrer"><code>{repo}</code></a>
+                  <a href={`${meta.repoUrl}/tree/${meta.commitSha}`} target="_blank" rel="noopener noreferrer"><code>{sha7}</code></a>
+                  <span class="dim">分析于 {meta.generatedAt}</span>
+                </dd>
+              </div>
+              {meta.bestFor && (
+                <div data-tab-only="overview">
+                  <dt>scene</dt>
+                  <dd>{meta.bestFor}</dd>
+                </div>
+              )}
+              <div data-tab-only="overview">
+                <dt>verify</dt>
+                <dd>
+                  <span>速览判断附行级依据</span>
+                  <span class="dim">·</span>
+                  <span>源码解读部分含 {dualLayer.codeCitations} 处 commit 锁定引用</span>
+                </dd>
+              </div>
+              <div data-tab-only="code">
+                <dt>entry</dt>
+                <dd>
+                  {meta.coreEntrypoints.map((path) => (
+                    <a href={blobUrl(path)} target="_blank" rel="noopener noreferrer"><code>{path}</code></a>
                   ))}
                 </dd>
               </div>
-            )}
-            <div>
-              <dt>model</dt>
-              <dd><code>{meta.model}</code><span class="dim">prompt {meta.promptVersion}</span></dd>
-            </div>
-            <div>
-              <dt>stats</dt>
-              <dd>
-                <span>{citations} 处源码引用</span><span class="dim">·</span><span>约 {readingMinutes} 分钟读完</span>
-              </dd>
-            </div>
-          </dl>
+              <div data-tab-only="code">
+                <dt>model</dt>
+                <dd><code>{meta.model}</code><span class="dim">prompt {meta.promptVersion}</span></dd>
+              </div>
+              <div data-tab-only="code">
+                <dt>stats</dt>
+                <dd>
+                  <span>{dualLayer.codeCitations} 处源码引用</span>
+                  <span class="dim">·</span>
+                  <span>精读约 {dualLayer.codeMinutes} 分钟</span>
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <dl class="term-body">
+              <div>
+                <dt>commit</dt>
+                <dd>
+                  <a href={`${meta.repoUrl}/tree/${meta.commitSha}`} target="_blank" rel="noopener noreferrer"><code>{sha7}</code></a>
+                  <span class="dim">分析于 {meta.generatedAt}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>entry</dt>
+                <dd>
+                  {meta.coreEntrypoints.map((path) => (
+                    <a href={blobUrl(path)} target="_blank" rel="noopener noreferrer"><code>{path}</code></a>
+                  ))}
+                </dd>
+              </div>
+              {meta.competitors.length > 0 && (
+                <div>
+                  <dt>similar</dt>
+                  <dd>
+                    {meta.competitors.map((repo) => (
+                      <a href={`https://github.com/${repo}`} target="_blank" rel="noopener noreferrer"><code>{repo}</code></a>
+                    ))}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>model</dt>
+                <dd><code>{meta.model}</code><span class="dim">prompt {meta.promptVersion}</span></dd>
+              </div>
+              <div>
+                <dt>stats</dt>
+                <dd>
+                  <span>{citations} 处源码引用</span><span class="dim">·</span><span>约 {readingMinutes} 分钟读完</span>
+                </dd>
+              </div>
+            </dl>
+          )}
         </div>
+
+        {dualLayer && (
+          <div class="report-tabs" role="tablist" aria-label="阅读模式" data-pagefind-ignore>
+            <button
+              type="button"
+              id="tab-overview"
+              class="report-tab active"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-overview"
+              data-tab-btn="overview"
+            >
+              <span class="tab-label">3 分钟速览</span>
+              <span class="tab-meta">约 {dualLayer.overviewMinutes} 分钟</span>
+            </button>
+            <button
+              type="button"
+              id="tab-code"
+              class="report-tab"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-code"
+              data-tab-btn="code"
+            >
+              <span class="tab-label">源码深度解读</span>
+              <span class="tab-badge">
+                {dualLayer.tourStepCount} 步路线 · {dualLayer.codeCitations} 处引用
+              </span>
+            </button>
+          </div>
+        )}
 
         <details class="toc-mobile" data-pagefind-ignore>
           <summary>// 目录</summary>
           <ol>
-            {toc.filter((t) => t.depth === 2).map((t) => <li><a href={`#${t.id}`}>{t.text}</a></li>)}
+            {toc
+              .filter((t) => t.depth === 2)
+              .map((t) => (
+                <li data-toc-layer={t.layer}>
+                  <a href={`#${t.id}`}>{t.text}</a>
+                </li>
+              ))}
           </ol>
         </details>
       </header>
 
-      <div class="prose"><Fragment set:html={html} /></div>
+      {dualLayer ? (
+        <>
+          <div
+            id="panel-overview"
+            class="prose tab-panel"
+            role="tabpanel"
+            aria-labelledby="tab-overview"
+            data-tab-panel="overview"
+          >
+            <Fragment set:html={dualLayer.overviewHtml} />
+            <div class="layer-bridge" data-pagefind-ignore>
+              <div class="layer-bridge-copy">
+                <strong>想深入底层看它是怎么实现的？</strong>
+                <span>
+                  包含源码模块映射、{dualLayer.tourStepCount} 步核心调用链路线与 {dualLayer.gemCount} 个底层工程亮点（共 {dualLayer.codeCitations} 处 commit 锁定源码引用）。
+                </span>
+              </div>
+              <a href="#code" class="btn layer-switch-link" data-switch-tab="code">
+                切换到源码深度解读 →
+              </a>
+            </div>
+          </div>
+
+          <div
+            id="panel-code"
+            class="prose tab-panel"
+            role="tabpanel"
+            aria-labelledby="tab-code"
+            data-tab-panel="code"
+          >
+            <div class="layer-back-bar" data-pagefind-ignore>
+              <a href="#overview" class="layer-back-link" data-switch-tab="overview">
+                ← 返回 3 分钟速览
+              </a>
+            </div>
+            <Fragment set:html={dualLayer.codeHtml} />
+            <div class="layer-back-bar layer-back-foot" data-pagefind-ignore>
+              <a href="#overview" class="layer-back-link" data-switch-tab="overview">
+                ← 返回 3 分钟速览（项目定位、工作原理与同类选型）
+              </a>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div class="prose"><Fragment set:html={html} /></div>
+      )}
     </article>
 
     <aside class="toc" aria-label="大纲">
       <p class="toc-title">// 大纲</p>
       <ol>
         {toc.map((t) => (
-          <li class={t.depth === 2 ? "toc-h2" : "toc-h3"}>
+          <li class={t.depth === 2 ? "toc-h2" : "toc-h3"} data-toc-layer={t.layer}>
             <a href={`#${t.id}`} data-toc-id={t.id}>
               {t.label && <span class="num">{t.label}</span>}
               <span>{t.text}</span>
@@ -116,32 +252,201 @@ const blobUrl = (path: string) =>
     </aside>
   </div>
 
+  {dualLayer && (
+    <script is:inline>
+      (() => {
+        const layout = document.querySelector(".report-layout.is-dual");
+        if (!layout) return;
+        const params = new URLSearchParams(window.location.search);
+        const view = params.get("view");
+        let hash = "";
+        try {
+          hash = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+        } catch {
+          hash = window.location.hash.replace(/^#/, "");
+        }
+        let tab = "overview";
+        if (view === "code" || hash === "code") {
+          tab = "code";
+        } else if (view === "overview" || hash === "overview") {
+          tab = "overview";
+        } else if (hash) {
+          const target = document.getElementById(hash);
+          const panel = target && target.closest("[data-tab-panel]");
+          if (panel && panel.getAttribute("data-tab-panel") === "code") {
+            tab = "code";
+          }
+        }
+        layout.setAttribute("data-active-tab", tab);
+        document.querySelectorAll("[data-tab-btn]").forEach((btn) => {
+          const active = btn.getAttribute("data-tab-btn") === tab;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+        });
+      })();
+    </script>
+  )}
+
   <script>
-    // Reading progress bar and the outline's "current section" highlight.
+    type TabId = "overview" | "code";
+
     const bar = document.querySelector<HTMLElement>(".progress span");
+    const layout = document.querySelector<HTMLElement>(".report-layout");
+    const isDual = layout?.classList.contains("is-dual") ?? false;
+    const tabButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab-btn]"));
+    const tabBar = document.querySelector<HTMLElement>(".report-tabs");
+
     const updateProgress = () => {
       const max = document.documentElement.scrollHeight - window.innerHeight;
       const ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
       if (bar) bar.style.transform = `scaleX(${ratio})`;
     };
-    window.addEventListener("scroll", updateProgress, { passive: true });
-    window.addEventListener("resize", updateProgress);
-    updateProgress();
 
     const links = new Map<string, HTMLElement>();
-    document.querySelectorAll<HTMLElement>(".toc a[data-toc-id]").forEach((a) => links.set(a.dataset.tocId ?? "", a));
-    const headings = Array.from(document.querySelectorAll<HTMLElement>(".prose h2[id], .prose h3[id]"));
+    document
+      .querySelectorAll<HTMLElement>(".toc a[data-toc-id]")
+      .forEach((a) => links.set(a.dataset.tocId ?? "", a));
+
+    function visibleHeadings(): HTMLElement[] {
+      if (!isDual || !layout) {
+        return Array.from(document.querySelectorAll<HTMLElement>(".prose h2[id], .prose h3[id]"));
+      }
+      const active = layout.dataset.activeTab ?? "overview";
+      return Array.from(
+        document.querySelectorAll<HTMLElement>(
+          `[data-tab-panel="${active}"] h2[id], [data-tab-panel="${active}"] h3[id]`,
+        ),
+      );
+    }
+
     const setActive = () => {
       const offset = 120;
       let current: HTMLElement | undefined;
-      for (const h of headings) {
+      for (const h of visibleHeadings()) {
         if (h.getBoundingClientRect().top - offset <= 0) current = h;
         else break;
       }
       links.forEach((a) => a.classList.remove("active"));
       if (current) links.get(current.id)?.classList.add("active");
     };
+
+    function decodeHash(): string {
+      const raw = window.location.hash.replace(/^#/, "");
+      try {
+        return decodeURIComponent(raw);
+      } catch {
+        return raw;
+      }
+    }
+
+    function buildUrlForTab(tab: TabId, anchorId?: string): string {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("view");
+      if (anchorId) {
+        url.hash = `#${anchorId}`;
+      } else {
+        url.hash = tab === "code" ? "#code" : "";
+      }
+      return `${url.pathname}${url.search}${url.hash}`;
+    }
+
+    function applyTabDom(tab: TabId, realignId?: string) {
+      if (!layout) return;
+      const changed = layout.dataset.activeTab !== tab;
+      layout.dataset.activeTab = tab;
+      for (const btn of tabButtons) {
+        const active = btn.dataset.tabBtn === tab;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-selected", active ? "true" : "false");
+      }
+      updateProgress();
+      setActive();
+      if (changed || realignId) {
+        window.dispatchEvent(
+          new CustomEvent("anatomy:tabchange", { detail: { tab, realignId } }),
+        );
+      }
+    }
+
+    function resolveLocationState(): { tab: TabId; targetEl: HTMLElement | null } {
+      const params = new URLSearchParams(window.location.search);
+      const view = params.get("view");
+      const hash = decodeHash();
+
+      if (hash && hash !== "code" && hash !== "overview") {
+        const targetEl = document.getElementById(hash);
+        const panel = targetEl?.closest<HTMLElement>("[data-tab-panel]");
+        if (panel) {
+          const panelTab = (panel.dataset.tabPanel as TabId) || "overview";
+          return { tab: panelTab, targetEl };
+        }
+      }
+      if (view === "code" || hash === "code") {
+        return { tab: "code", targetEl: null };
+      }
+      return { tab: "overview", targetEl: null };
+    }
+
+    if (isDual && layout) {
+      tabButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const nextTab = (btn.dataset.tabBtn as TabId) || "overview";
+          if (layout.dataset.activeTab === nextTab && decodeHash() === (nextTab === "code" ? "code" : "")) {
+            return;
+          }
+          history.pushState(null, "", buildUrlForTab(nextTab));
+          applyTabDom(nextTab);
+        });
+      });
+
+      document.querySelectorAll<HTMLAnchorElement>("[data-switch-tab]").forEach((link) => {
+        link.addEventListener("click", (event) => {
+          event.preventDefault();
+          const nextTab = (link.dataset.switchTab as TabId) || "overview";
+          history.pushState(null, "", buildUrlForTab(nextTab));
+          applyTabDom(nextTab);
+          tabBar?.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+      });
+
+      // Cross-layer jump links (e.g. "→ 源码 Step 3") and outline links
+      document.addEventListener("click", (event) => {
+        if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+          return;
+        }
+        const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"]');
+        if (!anchor || anchor.hasAttribute("data-switch-tab")) return;
+        const rawId = anchor.getAttribute("href")?.slice(1) ?? "";
+        if (!rawId || rawId === "code" || rawId === "overview") return;
+
+        const targetEl = document.getElementById(rawId);
+        const panel = targetEl?.closest<HTMLElement>("[data-tab-panel]");
+        if (!targetEl || !panel) return;
+
+        event.preventDefault();
+        const nextTab = (panel.dataset.tabPanel as TabId) || "overview";
+        history.pushState(null, "", buildUrlForTab(nextTab, rawId));
+        applyTabDom(nextTab, rawId);
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+
+      const syncFromUrl = () => {
+        const { tab, targetEl } = resolveLocationState();
+        applyTabDom(tab, targetEl?.id);
+        if (targetEl) {
+          targetEl.scrollIntoView({ block: "start" });
+        }
+      };
+
+      window.addEventListener("popstate", syncFromUrl);
+      window.addEventListener("hashchange", syncFromUrl);
+      syncFromUrl();
+    }
+
+    window.addEventListener("scroll", updateProgress, { passive: true });
+    window.addEventListener("resize", updateProgress);
     window.addEventListener("scroll", setActive, { passive: true });
+    updateProgress();
     setActive();
   </script>
 
@@ -177,7 +482,14 @@ const blobUrl = (path: string) =>
         },
       });
 
-      const boxes: HTMLElement[] = [];
+      interface DiagramEntry {
+        index: number;
+        box: HTMLElement;
+        diagram: HTMLElement;
+        state: "idle" | "rendering" | "done";
+      }
+
+      const entries: DiagramEntry[] = [];
       document.querySelectorAll("pre > code.language-mermaid").forEach((codeEl, idx) => {
         const pre = codeEl.parentElement;
         if (!pre) return;
@@ -192,7 +504,7 @@ const blobUrl = (path: string) =>
         scroller.appendChild(diagram);
         box.appendChild(scroller);
         pre.replaceWith(box);
-        boxes.push(box);
+        entries.push({ index: idx, box, diagram, state: "idle" });
       });
 
       function naturalSize(svg: SVGSVGElement): { width: number; height: number } {
@@ -205,6 +517,7 @@ const blobUrl = (path: string) =>
       }
 
       function fit(box: HTMLElement): void {
+        if (box.offsetParent === null) return;
         const scroller = box.querySelector<HTMLElement>(".mermaid-scroll");
         const svg = scroller?.querySelector<SVGSVGElement>("svg");
         if (!scroller || !svg) return;
@@ -212,6 +525,7 @@ const blobUrl = (path: string) =>
         if (!natural.width) return;
         const style = getComputedStyle(scroller);
         const available = scroller.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        if (available <= 0) return;
         const wide = available / natural.width < MIN_FIT_SCALE;
         box.classList.toggle("is-wide", wide);
         // Zooming only helps when the diagram is not already shown in full at its natural size.
@@ -267,33 +581,65 @@ const blobUrl = (path: string) =>
         restore = null;
       });
 
-      void mermaid.run({ querySelector: ".mermaid", suppressErrors: true }).then(() => {
-        boxes.forEach((box, idx) => {
-          if (!box.querySelector(".mermaid-scroll svg")) return; // failed to render: leave as is
-          const toolbar = document.createElement("div");
-          toolbar.className = "mermaid-toolbar";
-          for (let i = 0; i < 3; i++) toolbar.appendChild(document.createElement("i"));
-          const nameEl = document.createElement("span");
-          nameEl.className = "mermaid-name";
-          nameEl.textContent = `diagram-${idx + 1}.mmd`;
-          const hint = document.createElement("span");
-          hint.className = "mermaid-hint";
-          hint.textContent = "· 图较宽，可左右滑动";
-          const zoomButton = document.createElement("button");
-          zoomButton.type = "button";
-          zoomButton.className = "mermaid-zoom";
-          zoomButton.textContent = "放大查看";
-          zoomButton.addEventListener("click", () => openZoom(box));
-          toolbar.append(nameEl, hint, zoomButton);
-          box.prepend(toolbar);
-          fit(box);
-        });
+      function attachToolbar(entry: DiagramEntry): void {
+        const { box, index } = entry;
+        if (!box.querySelector(".mermaid-scroll svg") || box.querySelector(".mermaid-toolbar")) return;
+        const toolbar = document.createElement("div");
+        toolbar.className = "mermaid-toolbar";
+        for (let i = 0; i < 3; i++) toolbar.appendChild(document.createElement("i"));
+        const nameEl = document.createElement("span");
+        nameEl.className = "mermaid-name";
+        nameEl.textContent = `diagram-${index + 1}.mmd`;
+        const hint = document.createElement("span");
+        hint.className = "mermaid-hint";
+        hint.textContent = "· 图较宽，可左右滑动";
+        const zoomButton = document.createElement("button");
+        zoomButton.type = "button";
+        zoomButton.className = "mermaid-zoom";
+        zoomButton.textContent = "放大查看";
+        zoomButton.addEventListener("click", () => openZoom(box));
+        toolbar.append(nameEl, hint, zoomButton);
+        box.prepend(toolbar);
+      }
+
+      // Only render Mermaid diagrams that are currently visible (not inside a hidden tab),
+      // so SVG getBBox() and scroller.clientWidth always measure real layout dimensions.
+      async function renderVisibleMermaid(realignId?: string): Promise<void> {
+        const pending = entries.filter((e) => e.state === "idle" && e.box.offsetParent !== null);
+        if (pending.length > 0) {
+          pending.forEach((e) => (e.state = "rendering"));
+          await mermaid.run({
+            nodes: pending.map((e) => e.diagram),
+            suppressErrors: true,
+          });
+          for (const e of pending) {
+            e.state = "done";
+            attachToolbar(e);
+          }
+        }
+        for (const e of entries) {
+          if (e.state === "done") fit(e.box);
+        }
+        if (realignId && pending.length > 0) {
+          document.getElementById(realignId)?.scrollIntoView({ block: "start" });
+        }
+      }
+
+      void renderVisibleMermaid(window.location.hash.replace(/^#/, "") || undefined);
+
+      window.addEventListener("anatomy:tabchange", (event) => {
+        const detail = (event as CustomEvent<{ realignId?: string }>).detail;
+        void renderVisibleMermaid(detail?.realignId);
       });
 
       let resizeTimer: number | undefined;
       window.addEventListener("resize", () => {
         window.clearTimeout(resizeTimer);
-        resizeTimer = window.setTimeout(() => boxes.forEach(fit), 150);
+        resizeTimer = window.setTimeout(() => {
+          for (const e of entries) {
+            if (e.state === "done") fit(e.box);
+          }
+        }, 150);
       });
     </script>
   )}
