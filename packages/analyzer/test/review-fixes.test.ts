@@ -290,11 +290,30 @@ describe("P1: report.md rendering escapes every model-written plain-text field",
     expect(codeSpan("`edge`")).toBe("`` `edge` ``");
   });
 
-  it("only accepts repository paths that are safe inside links and code spans", () => {
-    for (const ok of ["src/core/engine.rs", "packages/@scope/x.ts", "c++/a.cc", "文档/说明.md", ".github/workflows/ci.yml"]) {
+  it("only accepts repository paths that are safe inside links and code spans (including framework route chars []()$)", () => {
+    for (const ok of [
+      "src/core/engine.rs",
+      "packages/@scope/x.ts",
+      "c++/a.cc",
+      "文档/说明.md",
+      ".github/workflows/ci.yml",
+      "app/(auth)/[id]/page.tsx",
+      "src/routes/[...slug]/+page.ts",
+      "app/routes/posts.$id.tsx",
+      "$id.tsx",
+    ]) {
       expect(isSafeRepoPath(ok)).toBe(true);
     }
-    for (const bad of ["src/a b.ts", "src/`x`.ts", "src/<x>.ts", "src/(x).ts", "../x", "a/./b", ""]) {
+    for (const bad of [
+      "src/a b.ts",
+      "src/`x`.ts",
+      "src/<x>.ts",
+      "src/a\nb.ts",
+      "app/[[...slug]]/page.tsx",
+      "../x",
+      "a/./b",
+      "",
+    ]) {
       expect(isSafeRepoPath(bad)).toBe(false);
     }
   });
@@ -890,5 +909,90 @@ describe("cold-start fact-check follow-ups", () => {
       { repoRoot: repo, readRanges: [] },
     );
     expect(hugeErrs[0]?.message).toContain("exceeds 2097152 bytes");
+  });
+
+  it("validates, rewrites, and safely parses framework route paths with ()[]$ while still rejecting malformed citations and unsafe chars", async () => {
+    const repo = createBigFileRepo();
+    const routeFiles = [
+      "app/(auth)/[id]/page.tsx",
+      "src/routes/[...slug]/+page.ts",
+      "$id.tsx",
+    ];
+    for (const rel of routeFiles) {
+      const full = join(repo, rel);
+      mkdirSync(join(full, ".."), { recursive: true });
+      writeFileSync(full, "export function routeHandler() {\n  return true;\n}\n");
+    }
+
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {});
+    for (const rel of [...routeFiles, "src/engine.ts"]) {
+      await runTool(tools, "repo_read", { path: rel });
+    }
+
+    const payload = {
+      ...fullValidPayload(),
+      meta: {
+        ...fullValidPayload().meta,
+        coreEntrypoints: routeFiles,
+      },
+      positioning: {
+        markdown:
+          "动态路由入口见 [[app/(auth)/[id]/page.tsx#L1-L3]]、反引号包裹写法 `[[src/routes/[...slug]/+page.ts#L1-L2]]` 以及 [[$id.tsx#L1]]。",
+      },
+      tour: [
+        {
+          title: "认证动态路由",
+          summary: "解析 `(auth)` 分组与 `[id]` 参数路由组件。",
+          evidence: [{ path: "app/(auth)/[id]/page.tsx", startLine: 1, endLine: 3, symbol: "routeHandler" }],
+        },
+        {
+          title: "通配与美元符路由",
+          summary: "解析 `[...slug]` 与 `$id.tsx` 动态参数。",
+          evidence: [
+            { path: "src/routes/[...slug]/+page.ts", startLine: 1, endLine: 3, symbol: "routeHandler" },
+            { path: "$id.tsx", startLine: 1, endLine: 3, symbol: "routeHandler" },
+          ],
+        },
+      ],
+    };
+
+    const submitRes = await runTool(tools, "submit_report", payload);
+    expect(resultText(submitRes)).toContain("全部板块校验通过");
+    expect(state.draft.finalized).toBe(true);
+
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const md = renderReportMarkdown(state.draft, {
+      modelLabel: "google/gemini-4-hydrogen",
+      commitSha: sha,
+      ownerRepo: "org/web",
+    });
+
+    // Parentheses and brackets are percent-encoded in URLs so CommonMark link destinations never break
+    expect(md).toContain(
+      `[\`app/(auth)/[id]/page.tsx#L1-L3\`](https://github.com/org/web/blob/${sha}/app/%28auth%29/%5Bid%5D/page.tsx#L1-L3)`,
+    );
+    expect(md).toContain(
+      `[\`src/routes/[...slug]/+page.ts#L1-L2\`](https://github.com/org/web/blob/${sha}/src/routes/%5B...slug%5D/%2Bpage.ts#L1-L2)`,
+    );
+    expect(md).toContain(
+      `[\`$id.tsx#L1\`](https://github.com/org/web/blob/${sha}/%24id.tsx#L1)`,
+    );
+    expect(findRenderedReportIssues(md)).toEqual([]);
+
+    // Malformed bracketed route citation without #L still gets caught, even adjacent to a valid citation
+    const malformed = await validateReportSubmission(
+      {
+        health: {
+          markdown: "缺少行号的 [[app/(auth)/[id]/page.tsx]]与合法的[[$id.tsx#L1]]并列出现。",
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(malformed.map((e) => e.message).join("\n")).toContain(
+      "引用格式不对：[[app/(auth)/[id]/page.tsx]]",
+    );
   });
 });

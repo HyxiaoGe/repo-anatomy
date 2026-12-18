@@ -152,12 +152,13 @@ export function codeSpan(text: string): string {
   return `${fence}${pad}${flat}${pad}${fence}`;
 }
 
-const SAFE_PATH_SEGMENT = /^[\p{L}\p{N}._@+-]+$/u;
+const SAFE_PATH_SEGMENT = /^(?!.*(?:\[\[|\]\]))[\p{L}\p{M}\p{N}._@+\-[\]()$]+$/u;
 
 /**
- * Repository paths that may appear in citations and permalinks: letters, digits and `._@+-`
- * per segment, `/` between segments, no `.`/`..` segments. Excludes spaces, backticks,
- * brackets, parentheses and angle brackets, which could break markdown links or code spans.
+ * Repository paths that may appear in citations and permalinks: Unicode letters/marks, digits and
+ * `._@+-[]()$` per segment (for framework routes such as `app/(auth)/[id]/page.tsx`, `[...slug]`, `$id.tsx`),
+ * `/` between segments, no `.`/`..` segments, and no `[[`/`]]` citation delimiters.
+ * Still excludes spaces, backticks, angle brackets (`<>`), backslashes, and control/newline chars.
  */
 export function isSafeRepoPath(path: string): boolean {
   if (!path || path.length > 300) return false;

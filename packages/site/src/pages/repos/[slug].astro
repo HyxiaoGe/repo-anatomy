@@ -22,7 +22,10 @@ const [owner, name] = meta.ownerRepo.split("/");
 const sha7 = meta.commitSha.slice(0, 7);
 // Entry paths and competitors were validated during analysis; encode path segments anyway.
 const blobUrl = (path: string) =>
-  `${meta.repoUrl}/blob/${meta.commitSha}/${path.split("/").map(encodeURIComponent).join("/")}`;
+  `${meta.repoUrl}/blob/${meta.commitSha}/${path
+    .split("/")
+    .map((s) => encodeURIComponent(s).replace(/\(/g, "%28").replace(/\)/g, "%29"))
+    .join("/")}`;
 ---
 
 <BaseLayout title={`${meta.ownerRepo} 源码导读 — repo-anatomy`} description={meta.oneLiner}>

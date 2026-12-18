@@ -50,7 +50,7 @@ export interface ValidationOptions {
   onWarning?: (message: string) => void;
 }
 
-const CITATION_REGEX = /\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]/g;
+const CITATION_REGEX = /\[\[((?:(?!\[\[|\]\])[^\s#`<>])+)#L(\d+)(?:-L(\d+))?\]\]/g;
 // `<` followed by a letter or "/" reads as an HTML tag. Strict-mode Mermaid sanitizes labels with
 // DOMPurify, so "Record<string, Env>" renders as "Record". Line breaks (<br>, <br/>) are allowed.
 const MERMAID_TAG_LIKE = /<(?!br\s*\/?>)[A-Za-z/!]/gi;
@@ -71,15 +71,15 @@ export function findMermaidTagLikeText(markdown: string): string[] {
 
 // The model sometimes wraps a citation in a code span: `[[path#L1-L9]]`. Rewritten as-is, the
 // backticks split the link markup into two code spans and the raw URL shows up on the page.
-const CODE_SPAN_CITATION_REGEX = /`(\[\[[^\]#\s`]+#L\d+(?:-L\d+)?\]\])`/g;
+const CODE_SPAN_CITATION_REGEX = /(?<!`)`(\[\[(?:(?!\[\[|\]\])[^\s#`<>])+#L\d+(?:-L\d+)?\]\])`(?!`)/g;
 
 /** Removes the backticks around citations that are the whole content of a code span. */
 export function unwrapCodeSpanCitations(markdown: string): string {
   return markdown.replace(CODE_SPAN_CITATION_REGEX, "$1");
 }
 
-const CITATION_EXACT = /^\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]$/;
-const DOUBLE_BRACKETS = /\[\[[^[\]\n]*\]\]/g;
+const CITATION_EXACT = /^\[\[((?:(?!\[\[|\]\])[^\s#`<>])+)#L(\d+)(?:-L(\d+))?\]\]$/;
+const DOUBLE_BRACKETS = /\[\[(?:(?!\[\[|\]\])[^\r\n])*\]\]/g;
 
 interface TextNode {
   type: string;
@@ -162,7 +162,7 @@ function resolveCitedFile(
     const rel = relative(canonicalRoot, abs).split(sep).join("/");
     if (!isSafeRepoPath(rel)) {
       return {
-        error: `路径包含不支持的字符（每段只允许字母、数字和 ._@+-）: ${rawPath}，请改为引用其他文件`,
+        error: `路径包含不支持的字符（每段允许字母、数字和 ._@+-[]()$，禁止空格、反引号、尖括号或连续双括号）: ${rawPath}，请改为引用其他文件`,
       };
     }
     return { abs, rel };
@@ -616,14 +616,18 @@ export async function validateReportSubmission(
   return errors;
 }
 
-/** Commit-pinned GitHub blob URL with each path segment percent-encoded. */
+function encodeRepoPathSegment(segment: string): string {
+  return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
+}
+
+/** Commit-pinned GitHub blob URL with each path segment percent-encoded (including `(` and `)`). */
 export function githubBlobUrl(
   ownerRepo: string,
   commitSha: string,
   relPath: string,
   anchor: string,
 ): string {
-  const encodedPath = relPath.split("/").map(encodeURIComponent).join("/");
+  const encodedPath = relPath.split("/").map(encodeRepoPathSegment).join("/");
   return `https://github.com/${ownerRepo}/blob/${commitSha}/${encodedPath}#${anchor}`;
 }
 
