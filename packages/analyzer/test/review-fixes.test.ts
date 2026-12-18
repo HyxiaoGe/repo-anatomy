@@ -16,7 +16,7 @@ import {
   isSafeRepoPath,
   parseMarkdown,
 } from "../src/markdown-safety.js";
-import { fetchGitHubContext, parseRepoTarget } from "../src/prepare.js";
+import { buildRepoBrief, fetchGitHubContext, parseRepoTarget } from "../src/prepare.js";
 import { findRenderedReportIssues, renderReportMarkdown } from "../src/render.js";
 import { createAnatomyTools, type ToolSuiteState } from "../src/tools/index.js";
 import {
@@ -614,6 +614,17 @@ describe("frp run follow-ups: malformed citations are rejected", () => {
 });
 
 describe("cold-start fact-check follow-ups", () => {
+  it("counts Dart (and other common languages) in the Repo Brief's language breakdown", () => {
+    const repo = makeTempDir("anatomy-langs-");
+    mkdirSync(join(repo, "app", "lib"), { recursive: true });
+    mkdirSync(join(repo, "core", "src"), { recursive: true });
+    for (const name of ["main.dart", "send.dart", "receive.dart"]) writeFileSync(join(repo, "app", "lib", name), "void main() {}\n");
+    writeFileSync(join(repo, "core", "src", "lib.rs"), "fn main() {}\n");
+    const brief = buildRepoBrief(repo);
+    expect(brief).toMatch(/Dart: 75% \(3 files\)/);
+    expect(brief).toMatch(/Rust: 25% \(1 files\)/);
+  });
+
   it("turns citations wrapped in backticks into real links instead of broken markup", () => {
     const sha = "0123456789abcdef0123456789abcdef01234567";
     const md = rewriteCitationsToPermalinks("依赖追踪见 `[[src/dep.ts#L19-L62]]`，调度见 [[src/a.ts#L3]]。", "org/repo", sha);
