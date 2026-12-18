@@ -1,12 +1,8 @@
 {
-  "title": "honojs/hono 源码深度导读",
   "oneLiner": "基于 Web Standards 构建的超快、零依赖、多运行时 TypeScript Web 框架",
   "primaryLanguage": "TypeScript",
   "domains": [
-    "Web Framework",
-    "Edge Computing",
-    "Web Standards",
-    "TypeScript"
+    "web-framework"
   ],
   "difficulty": "intermediate",
   "coreEntrypoints": [
@@ -27,6 +23,7 @@
   "lang": "zh-CN",
   "slug": "honojs__hono",
   "ownerRepo": "honojs/hono",
+  "repoId": 438384984,
   "repoUrl": "https://github.com/honojs/hono",
   "commitSha": "aa9467bcdbb4fc82e2b94c12d6d7cf2692c432d6",
   "generatedAt": "2026-12-17",

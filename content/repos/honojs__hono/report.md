@@ -1,10 +1,10 @@
-# honojs\/hono 源码深度导读
+# honojs/hono 源码导读
 
 > 基于 Web Standards 构建的超快、零依赖、多运行时 TypeScript Web 框架
 
 - **主语言**：TypeScript
-- **领域**：Web Framework / Edge Computing / Web Standards / TypeScript
-- **阅读难度**：intermediate
+- **领域**：Web 框架
+- **阅读难度**：进阶
 - **核心入口**：`src/index.ts`, `src/hono.ts`, `src/hono-base.ts`, `src/compose.ts`, `src/context.ts`, `src/router.ts`, `src/router/smart-router/router.ts`
 - **同类竞品**：`expressjs/express`, `fastify/fastify`, `koajs/koa`, `elysiajs/elysia`
 - **生成信息**：由 `google/gemini-4-hydrogen` 基于 commit `aa9467b` 生成于 2026-12-17

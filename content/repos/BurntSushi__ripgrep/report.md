@@ -1,10 +1,10 @@
-# ripgrep \(rg\) 源码架构导读
+# BurntSushi/ripgrep 源码导读
 
 > 面向行的递归正则表达式搜索工具，默认并行遍历并尊重 gitignore 规则，兼顾完整 Unicode 支持与极致检索性能。
 
 - **主语言**：Rust
-- **领域**：cli / text\-search / regex / systems\-programming
-- **阅读难度**：advanced
+- **领域**：命令行与终端 / 搜索与文本处理
+- **阅读难度**：深入
 - **核心入口**：`crates/core/main.rs`, `crates/core/search.rs`, `crates/matcher/src/lib.rs`, `crates/searcher/src/searcher/mod.rs`, `crates/searcher/src/searcher/core.rs`
 - **同类竞品**：`ggreer/the_silver_searcher`, `Genivia/ugrep`, `beyondgrep/ack3`, `p-ranav/hypergrep`
 - **生成信息**：由 `google/gemini-4-hydrogen` 基于 commit `3e85c6c` 生成于 2026-12-17

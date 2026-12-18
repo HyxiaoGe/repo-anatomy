@@ -1,10 +1,10 @@
-# fzf：高性能命令行模糊查找器与交互式终端工具集
+# junegunn/fzf 源码导读
 
 > 基于 Go 构建的通用命令行模糊查找器，通过流式分块、多核并发匹配与改进 Smith\-Waterman 算法实现百万级数据的毫秒级交互过滤。
 
 - **主语言**：Go
-- **领域**：CLI / Fuzzy Search / Terminal UI / Developer Tools
-- **阅读难度**：intermediate
+- **领域**：命令行与终端 / 搜索与文本处理
+- **阅读难度**：进阶
 - **核心入口**：`main.go`, `src/core.go`, `src/reader.go`, `src/chunklist.go`, `src/matcher.go`, `src/merger.go`, `src/algo/algo.go`, `src/tui/tui.go`
 - **同类竞品**：`lotabout/skim`, `BurntSushi/ripgrep`, `sharkdp/fd`, `peco/peco`
 - **生成信息**：由 `google/gemini-4-hydrogen` 基于 commit `d6d20a3` 生成于 2026-12-17
