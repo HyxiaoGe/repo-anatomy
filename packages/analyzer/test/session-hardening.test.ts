@@ -13,11 +13,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parsePositiveNumber } from "../src/config.js";
 import { buildRepoBrief } from "../src/prepare.js";
 import { assertReadableSourceFile, safeResolveInRepo } from "../src/safe-fs.js";
-import { createHardenedSession } from "../src/session.js";
+import { createGuardrailExtension, createHardenedSession } from "../src/session.js";
 import {
   ALLOWED_TOOL_NAMES,
   executeRepoSearch,
   executeRepoTree,
+  type ToolSuiteState,
 } from "../src/tools/index.js";
 
 const tempDirs: string[] = [];
@@ -214,5 +215,79 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     expect(parsePositiveNumber("-5", 12)).toBe(12);
     expect(parsePositiveNumber("abc", 12)).toBe(12);
     expect(parsePositiveNumber("1.5", 1.1)).toBe(1.5);
+  });
+
+  it("counts Pi pre-execution invalid_arguments in tool_execution_end toward validationFailures and aborts when exhausted", () => {
+    const state: ToolSuiteState = {
+      readRanges: [],
+      draft: { finalized: false },
+      explorationCalls: 0,
+      maxToolCalls: 12,
+      validationFailures: 0,
+      maxRepairAttempts: 2,
+      validationExhausted: false,
+      lastValidationErrors: [],
+      validationWarnings: [],
+      validationHistory: [],
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        totalTokens: 0,
+        totalCostUsd: 0,
+        costExceeded: false,
+      },
+    };
+    let aborted = 0;
+    const handlers = new Map<string, (event: unknown) => unknown>();
+    const ext = createGuardrailExtension(
+      state,
+      { maxToolCalls: 12, maxCostUsd: 1.1 },
+      {
+        current: {
+          setActiveToolsByName: () => {},
+          abort: async () => {
+            aborted += 1;
+          },
+        },
+      },
+    );
+    ext({
+      on: (event: string, handler: (ev: unknown) => unknown) => {
+        handlers.set(event, handler);
+        return () => {};
+      },
+    } as never);
+
+    const onEnd = handlers.get("tool_execution_end")!;
+    const onCall = handlers.get("tool_call")!;
+    const onSettle = handlers.get("agent_before_settle")!;
+
+    const preCheckErrorEvent = {
+      type: "tool_execution_end",
+      toolName: "submit_report",
+      isError: true,
+      durationMs: undefined,
+      result: { content: [{ type: "text", text: "Validation failed: missing required field" }] },
+    };
+
+    onEnd(preCheckErrorEvent);
+    expect(state.validationFailures).toBe(1);
+    expect(state.validationExhausted).toBe(false);
+    expect(aborted).toBe(0);
+
+    onEnd(preCheckErrorEvent);
+    expect(state.validationFailures).toBe(2);
+    expect(state.validationExhausted).toBe(false);
+    expect(aborted).toBe(0);
+
+    // 3rd failure exceeds maxRepairAttempts (2) -> exhausts & aborts, blocks further calls, and suppresses nudge
+    onEnd(preCheckErrorEvent);
+    expect(state.validationFailures).toBe(3);
+    expect(state.validationExhausted).toBe(true);
+    expect(aborted).toBe(1);
+    expect(state.validationHistory).toHaveLength(3);
+    expect(onCall({ toolName: "submit_report" })).toMatchObject({ block: true, terminate: true });
+    expect(onSettle({})).toBeUndefined();
   });
 });

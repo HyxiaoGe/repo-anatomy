@@ -9,6 +9,7 @@ import {
   SessionManager,
   SettingsManager,
   type AgentSession,
+  type ExtensionFactory,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
 import { DOMAIN_TAGS } from "@repo-anatomy/schema";
@@ -16,7 +17,7 @@ import type { AnalyzerConfig } from "./config.js";
 import {
   ALLOWED_TOOL_NAMES,
   createAnatomyTools,
-  recordSubmitAttempt,
+  recordValidationFailure,
   type ToolSuiteState,
 } from "./tools/index.js";
 import type { ValidationOptions } from "./validator.js";
@@ -40,6 +41,116 @@ export interface HardenedSessionHandle {
   /** Version declared in the system prompt header (`<!-- prompt-version: x.y.z -->`). */
   promptVersion: string;
   dispose: () => void;
+}
+
+/**
+ * Builds the runtime guardrail extension enforcing tool budgets, repair limits (including
+ * Pi pre-execution schema failures), real-time USD cost caps, and single finalization nudge.
+ */
+export function createGuardrailExtension(
+  state: ToolSuiteState,
+  config: Pick<AnalyzerConfig, "maxToolCalls" | "maxCostUsd">,
+  sessionBox: { current?: Pick<AgentSession, "setActiveToolsByName" | "abort"> },
+): ExtensionFactory {
+  let nudgedOnce = false;
+
+  return (pi) => {
+    pi.on("tool_call", (event) => {
+      if (state.validationExhausted) {
+        return {
+          block: true,
+          terminate: true,
+          reason: `已达到最大修复次数上限（${state.maxRepairAttempts} 次），会话已终止。`,
+        };
+      }
+      if (event.toolName !== "submit_report") {
+        if (state.explorationCalls >= config.maxToolCalls) {
+          sessionBox.current?.setActiveToolsByName(["submit_report"]);
+          return {
+            block: true,
+            reason: `探索预算已用完（上限 ${config.maxToolCalls} 次），请立即调用 submit_report 提交报告。`,
+          };
+        }
+        state.explorationCalls += 1;
+        if (state.explorationCalls >= config.maxToolCalls) {
+          sessionBox.current?.setActiveToolsByName(["submit_report"]);
+        }
+      }
+      return undefined;
+    });
+
+    // submit_report calls rejected by Pi's own argument validation never reach execute();
+    // they end without durationMs, so count them toward validationFailures and terminate when exhausted.
+    pi.on("tool_execution_end", (event) => {
+      if (event.toolName !== "submit_report") {
+        return undefined;
+      }
+      if (event.isError && event.durationMs === undefined) {
+        const content = (event.result as { content?: Array<{ type?: string; text?: string }> })
+          ?.content;
+        const text = Array.isArray(content)
+          ? content.map((c) => c.text ?? "").join("\n")
+          : String(event.result ?? "");
+        recordValidationFailure(state, "invalid_arguments", [], [
+          text.slice(0, 800) || "submit_report arguments failed validation",
+        ]);
+      }
+      if (state.validationExhausted) {
+        void sessionBox.current?.abort();
+      }
+      return undefined;
+    });
+
+    pi.on("message_end", (event) => {
+      const msg = event.message as {
+        role?: string;
+        usage?: {
+          input?: number;
+          output?: number;
+          cacheRead?: number;
+          totalTokens?: number;
+          cost?: { total?: number };
+        };
+      };
+      if (msg.role === "assistant" && msg.usage) {
+        state.usage.inputTokens += msg.usage.input ?? 0;
+        state.usage.outputTokens += msg.usage.output ?? 0;
+        state.usage.cacheReadTokens += msg.usage.cacheRead ?? 0;
+        state.usage.totalTokens += msg.usage.totalTokens ?? 0;
+        state.usage.totalCostUsd += msg.usage.cost?.total ?? 0;
+
+        if (state.usage.totalCostUsd >= config.maxCostUsd) {
+          state.usage.costExceeded = true;
+          void sessionBox.current?.abort();
+        }
+      }
+      return undefined;
+    });
+
+    pi.on("agent_before_settle", () => {
+      if (
+        !state.draft.finalized &&
+        !state.usage.costExceeded &&
+        !state.validationExhausted &&
+        !nudgedOnce
+      ) {
+        nudgedOnce = true;
+        return {
+          continue: true,
+          entries: [
+            {
+              type: "custom_message",
+              customType: "anatomy-nudge",
+              content:
+                "你尚未调用 submit_report 完成提交。请立即基于已读取的源码调用 submit_report 提交完整报告并设置 finalize: true。",
+              display: false,
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+  };
 }
 
 /** Reads `<!-- prompt-version: x.y.z -->` from a prompt; falls back when the header is missing. */
@@ -112,94 +223,7 @@ export async function createHardenedSession(
   };
 
   const sessionBox: { current?: AgentSession } = {};
-  let nudgedOnce = false;
-
-  const guardrailExtension: InlineExtension = (pi) => {
-    pi.on("tool_call", (event) => {
-      if (event.toolName !== "submit_report") {
-        if (state.explorationCalls >= config.maxToolCalls) {
-          sessionBox.current?.setActiveToolsByName(["submit_report"]);
-          return {
-            block: true,
-            reason: `探索预算已用完（上限 ${config.maxToolCalls} 次），请立即调用 submit_report 提交报告。`,
-          };
-        }
-        state.explorationCalls += 1;
-        if (state.explorationCalls >= config.maxToolCalls) {
-          sessionBox.current?.setActiveToolsByName(["submit_report"]);
-        }
-      }
-      return undefined;
-    });
-
-    // submit_report calls rejected by Pi's own argument validation never reach execute();
-    // they end without durationMs, so record them here to keep the history complete.
-    pi.on("tool_execution_end", (event) => {
-      if (event.toolName !== "submit_report" || !event.isError || event.durationMs !== undefined) {
-        return undefined;
-      }
-      const content = (event.result as { content?: Array<{ type?: string; text?: string }> })?.content;
-      const text = Array.isArray(content)
-        ? content.map((c) => c.text ?? "").join("\n")
-        : String(event.result ?? "");
-      recordSubmitAttempt(state, {
-        outcome: "invalid_arguments",
-        submitted: [],
-        errors: [text.slice(0, 800) || "submit_report arguments failed validation"],
-      });
-      return undefined;
-    });
-
-    pi.on("message_end", (event) => {
-      const msg = event.message as {
-        role?: string;
-        usage?: {
-          input?: number;
-          output?: number;
-          cacheRead?: number;
-          totalTokens?: number;
-          cost?: { total?: number };
-        };
-      };
-      if (msg.role === "assistant" && msg.usage) {
-        state.usage.inputTokens += msg.usage.input ?? 0;
-        state.usage.outputTokens += msg.usage.output ?? 0;
-        state.usage.cacheReadTokens += msg.usage.cacheRead ?? 0;
-        state.usage.totalTokens += msg.usage.totalTokens ?? 0;
-        state.usage.totalCostUsd += msg.usage.cost?.total ?? 0;
-
-        if (state.usage.totalCostUsd >= config.maxCostUsd) {
-          state.usage.costExceeded = true;
-          void sessionBox.current?.abort();
-        }
-      }
-      return undefined;
-    });
-
-    pi.on("agent_before_settle", () => {
-      if (
-        !state.draft.finalized &&
-        !state.usage.costExceeded &&
-        !state.validationExhausted &&
-        !nudgedOnce
-      ) {
-        nudgedOnce = true;
-        return {
-          continue: true,
-          entries: [
-            {
-              type: "custom_message",
-              customType: "anatomy-nudge",
-              content:
-                "你尚未调用 submit_report 完成提交。请立即基于已读取的源码调用 submit_report 提交完整报告并设置 finalize: true。",
-              display: false,
-            },
-          ],
-        };
-      }
-      return undefined;
-    });
-  };
+  const guardrailExtension = createGuardrailExtension(state, config, sessionBox);
 
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: false },

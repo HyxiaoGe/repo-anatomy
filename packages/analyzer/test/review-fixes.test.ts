@@ -538,18 +538,35 @@ describe("Hono run follow-ups: comparison repos must be listed competitors", () 
     expect(state.validationFailures).toBe(1);
   });
 
-  it("records arguments that fail schema validation inside execute without counting a repair", async () => {
+  it("counts execute() schema failures (invalid_arguments) toward validationFailures and terminates when exhausted", async () => {
     const repo = createBigFileRepo();
     const state = newState();
     const tools = createAnatomyTools(repo, state, {});
     const payload = fullValidPayload();
-    await expect(
-      runTool(tools, "submit_report", { ...payload, gems: payload.gems.slice(0, 2) }),
-    ).rejects.toThrow();
-    expect(state.validationHistory).toHaveLength(1);
-    expect(state.validationHistory[0].outcome).toBe("invalid_arguments");
+    const bad = { ...payload, gems: payload.gems.slice(0, 2) };
+
+    const r1 = await runTool(tools, "submit_report", bad);
+    expect(r1.isError).toBe(true);
+    expect((r1 as { terminate?: boolean }).terminate).toBeUndefined();
+    expect(state.validationFailures).toBe(1);
+    expect(state.validationExhausted).toBe(false);
+
+    const r2 = await runTool(tools, "submit_report", bad);
+    expect(r2.isError).toBe(true);
+    expect(state.validationFailures).toBe(2);
+    expect(state.validationExhausted).toBe(false);
+
+    const r3 = await runTool(tools, "submit_report", bad);
+    expect(r3.isError).toBe(true);
+    expect((r3 as { terminate?: boolean }).terminate).toBe(true);
+    expect(state.validationFailures).toBe(3);
+    expect(state.validationExhausted).toBe(true);
+    expect(state.validationHistory.map((h) => h.outcome)).toEqual([
+      "invalid_arguments",
+      "invalid_arguments",
+      "invalid_arguments",
+    ]);
     expect(state.validationHistory[0].errors.join("\n")).toContain("gems");
-    expect(state.validationFailures).toBe(0);
   });
 });
 

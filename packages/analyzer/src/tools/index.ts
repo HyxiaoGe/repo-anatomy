@@ -47,7 +47,8 @@ export interface UsageTracker {
 export interface SubmitAttempt {
   attempt: number;
   /** accepted: partial draft saved; finalized: report done; rejected: validator errors (counts toward
-   *  the repair limit); invalid_arguments: arguments failed schema validation before or inside execute. */
+   *  the repair limit); invalid_arguments: arguments failed schema validation before or inside execute
+   *  (also counts toward the repair limit). */
   outcome: "accepted" | "finalized" | "rejected" | "invalid_arguments";
   submitted: string[];
   errors: string[];
@@ -91,6 +92,31 @@ export function recordSubmitAttempt(
   entry: Omit<SubmitAttempt, "attempt">,
 ): void {
   state.validationHistory.push({ attempt: state.validationHistory.length + 1, ...entry });
+}
+
+/**
+ * Counts a failed submit_report attempt (either schema `invalid_arguments` or content `rejected`)
+ * toward `maxRepairAttempts`, marking `validationExhausted` once all repair attempts are spent.
+ */
+export function recordValidationFailure(
+  state: ToolSuiteState,
+  outcome: "rejected" | "invalid_arguments",
+  submitted: string[],
+  errors: string[],
+): { exhausted: boolean; remainingRepairs: number } {
+  state.validationFailures += 1;
+  state.lastValidationErrors = errors;
+  recordSubmitAttempt(state, {
+    outcome,
+    submitted,
+    errors,
+  });
+  const remainingRepairs = Math.max(0, state.maxRepairAttempts + 1 - state.validationFailures);
+  if (state.validationFailures > state.maxRepairAttempts) {
+    state.validationExhausted = true;
+    return { exhausted: true, remainingRepairs: 0 };
+  }
+  return { exhausted: false, remainingRepairs };
 }
 
 function asPiParameters(schema: z.ZodType): ToolDefinition["parameters"] {
@@ -311,14 +337,38 @@ export function createAnatomyTools(
     async execute(_toolCallId, rawParams) {
       const parsedResult = SubmitReportArgsSchema.safeParse(rawParams ?? {});
       if (!parsedResult.success) {
-        recordSubmitAttempt(state, {
-          outcome: "invalid_arguments",
-          submitted: submittedFields(rawParams),
-          errors: parsedResult.error.issues.map(
-            (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
-          ),
-        });
-        throw parsedResult.error;
+        const schemaErrors = parsedResult.error.issues.map(
+          (issue) => `${issue.path.join(".") || "(root)"}: ${issue.message}`,
+        );
+        const { exhausted, remainingRepairs } = recordValidationFailure(
+          state,
+          "invalid_arguments",
+          submittedFields(rawParams),
+          schemaErrors,
+        );
+        if (exhausted) {
+          return {
+            content: [
+              {
+                type: "text",
+                text: `参数校验失败且已达到最大修复次数上限（${state.maxRepairAttempts} 次），终止会话：\n${schemaErrors.join("\n")}`,
+              },
+            ],
+            details: { ok: false, errors: schemaErrors, exhausted: true },
+            isError: true,
+            terminate: true,
+          };
+        }
+        return {
+          content: [
+            {
+              type: "text",
+              text: `submit_report 参数格式未通过校验（剩余修复机会：${remainingRepairs} 次）：\n${schemaErrors.join("\n")}`,
+            },
+          ],
+          details: { ok: false, errors: schemaErrors, remainingRepairs },
+          isError: true,
+        };
       }
       const parsed = parsedResult.data;
       const submitted = submittedFields(parsed);
@@ -357,20 +407,15 @@ export function createAnatomyTools(
       if (parsed.health && !failedSections.has("health")) state.draft.health = parsed.health;
 
       if (errors.length > 0) {
-        state.validationFailures += 1;
-        state.lastValidationErrors = errors.map((e) => `[${e.section}] ${e.message}`);
-        recordSubmitAttempt(state, {
-          outcome: "rejected",
+        const formattedErrors = errors.map((e) => `[${e.section}] ${e.message}`);
+        const { exhausted, remainingRepairs } = recordValidationFailure(
+          state,
+          "rejected",
           submitted,
-          errors: state.lastValidationErrors,
-        });
-        const remainingRepairs = Math.max(
-          0,
-          state.maxRepairAttempts + 1 - state.validationFailures,
+          formattedErrors,
         );
 
-        if (state.validationFailures > state.maxRepairAttempts) {
-          state.validationExhausted = true;
+        if (exhausted) {
           return {
             content: [
               {
