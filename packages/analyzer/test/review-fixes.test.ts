@@ -592,3 +592,22 @@ describe("Content format: fixed domain tags and repository-name titles", () => {
     expect(local.split("\n")[0]).toBe("# my\\_repo \\[draft\\] 源码导读");
   });
 });
+
+describe("frp run follow-ups: malformed citations are rejected", () => {
+  const validate = (markdown: string) =>
+    validateReportSubmission(
+      { health: { markdown }, finalize: false } as never,
+      { finalized: false },
+      { repoRoot: createBigFileRepo(), readRanges: [] },
+    );
+
+  it("rejects [[path]] without a line range, which would show up as literal brackets", async () => {
+    const errors = await validate("项目采用 Go 1.26.0 构建（[[go.mod]]），并配有完整的单元测试。");
+    expect(errors.map((e) => e.message).join("\n")).toContain("引用格式不对：[[go.mod]]");
+  });
+
+  it("allows double brackets inside code, such as TOML array tables", async () => {
+    const errors = await validate("Cargo 用 `[[bin]]` 声明可执行文件：\n\n```toml\n[[bin]]\nname = \"rg\"\n```\n");
+    expect(errors.filter((e) => e.message.includes("引用格式不对"))).toEqual([]);
+  });
+});

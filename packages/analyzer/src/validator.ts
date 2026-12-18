@@ -13,6 +13,7 @@ import {
   findLinksInPlainText,
   findMarkdownSafetyIssues,
   isSafeRepoPath,
+  parseMarkdown,
 } from "./markdown-safety.js";
 import { assertReadableSourceFile, safeResolveInRepo } from "./safe-fs.js";
 import type { ReadRangeRecord } from "./tools/index.js";
@@ -47,6 +48,33 @@ export interface ValidationOptions {
 }
 
 const CITATION_REGEX = /\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]/g;
+const CITATION_EXACT = /^\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]$/;
+const DOUBLE_BRACKETS = /\[\[[^[\]\n]*\]\]/g;
+
+interface TextNode {
+  type: string;
+  value?: string;
+  children?: TextNode[];
+}
+
+/**
+ * `[[...]]` in prose that is not a valid citation (e.g. `[[go.mod]]` without lines) is never turned
+ * into a link and shows up on the page as literal brackets. Code spans and code blocks are skipped,
+ * so things like TOML's `[[bin]]` stay allowed there.
+ */
+function findMalformedCitations(markdown: string): string[] {
+  const found: string[] = [];
+  const visit = (node: TextNode) => {
+    if (node.type === "text" && node.value) {
+      for (const m of node.value.matchAll(DOUBLE_BRACKETS)) {
+        if (!CITATION_EXACT.test(m[0])) found.push(m[0]);
+      }
+    }
+    node.children?.forEach(visit);
+  };
+  visit(parseMarkdown(markdown) as unknown as TextNode);
+  return found;
+}
 const MERMAID_BLOCK_REGEX = /```mermaid\r?\n([\s\S]*?)```/g;
 
 let mermaidInitPromise: Promise<{ parse: (code: string) => Promise<unknown> }> | null = null;
@@ -187,6 +215,12 @@ function validateInlineCitations(
   readRanges: ReadRangeRecord[],
   errors: ValidationErrorItem[],
 ): void {
+  for (const bad of findMalformedCitations(markdown)) {
+    errors.push({
+      section,
+      message: `引用格式不对：${bad}。源码引用必须写成 [[路径#L起始行-L结束行]] 或 [[路径#L行号]]；只提文件不引用具体行时，直接用反引号写路径`,
+    });
+  }
   for (const match of markdown.matchAll(CITATION_REGEX)) {
     const rawPath = match[1];
     const startLine = Number(match[2]);
