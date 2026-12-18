@@ -142,6 +142,7 @@ export function executeRepoSearch(
     "rg",
     [
       "--no-config",
+      "--glob-case-insensitive",
       "--line-number",
       "--no-heading",
       "--color",
@@ -197,7 +198,7 @@ export function executeRepoTree(
     for (const item of items) {
       if (entries.length >= 150) break;
       if (item.isSymbolicLink()) continue;
-      if (item.isDirectory() && IGNORED_DIRS.has(item.name)) continue;
+      if (item.isDirectory() && IGNORED_DIRS.has(item.name.toLowerCase())) continue;
       if (!item.isDirectory() && isSensitiveFile(item.name)) continue;
       const full = join(dir, item.name);
       const rel = relative(canonicalRoot, full);

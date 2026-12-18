@@ -49,10 +49,10 @@ const BLOCKED_FILENAMES = new Set([
   "yarn.lock",
   "bun.lockb",
   "bun.lock",
-  "Cargo.lock",
+  "cargo.lock",
   "poetry.lock",
   "composer.lock",
-  "Gemfile.lock",
+  "gemfile.lock",
   "go.sum",
 ]);
 
@@ -101,6 +101,7 @@ export const RG_EXCLUDE_GLOBS: readonly string[] = [
   "!.npmrc",
   "!.netrc",
   "!.pypirc",
+  "!.htpasswd",
   "!auth.json",
   "!credentials.json",
   "!secrets.json",
@@ -171,7 +172,7 @@ export function safeResolveInRepo(repoRoot: string, relPath: string): string {
   const segments = relFromRoot ? relFromRoot.split(sep) : [];
   let current = canonicalRoot;
   for (const seg of segments) {
-    if (IGNORED_DIRS.has(seg)) {
+    if (IGNORED_DIRS.has(seg.toLowerCase())) {
       throw new SafeFsError(`Access to ignored directory "${seg}" is forbidden: ${relPath}`);
     }
     current = resolve(current, seg);
@@ -181,7 +182,7 @@ export function safeResolveInRepo(repoRoot: string, relPath: string): string {
     }
   }
 
-  // Final realpath check
+  // Final realpath check (and re-check canonical segments on case-insensitive filesystems)
   const canonicalTarget = realpathSync(candidate);
   if (
     canonicalTarget !== canonicalRoot &&
@@ -189,19 +190,26 @@ export function safeResolveInRepo(repoRoot: string, relPath: string): string {
   ) {
     throw new SafeFsError(`Resolved path escapes repository root: ${relPath}`);
   }
+  const canonicalRel = relative(canonicalRoot, canonicalTarget);
+  for (const seg of canonicalRel ? canonicalRel.split(sep) : []) {
+    if (IGNORED_DIRS.has(seg.toLowerCase())) {
+      throw new SafeFsError(`Access to ignored directory "${seg}" is forbidden: ${relPath}`);
+    }
+  }
 
   return canonicalTarget;
 }
 
 export function assertReadableSourceFile(absPath: string, relPath: string): void {
   const name = basename(absPath);
+  const lowerName = name.toLowerCase();
   if (isSensitiveFile(name)) {
     throw new SafeFsError(`Sensitive file is blocked from reading: ${relPath}`);
   }
-  if (BLOCKED_FILENAMES.has(name)) {
+  if (BLOCKED_FILENAMES.has(lowerName)) {
     throw new SafeFsError(`Lockfile is blocked from reading: ${relPath}`);
   }
-  if (name.endsWith(".min.js") || name.endsWith(".min.css")) {
+  if (lowerName.endsWith(".min.js") || lowerName.endsWith(".min.css")) {
     throw new SafeFsError(`Minified file is blocked from reading: ${relPath}`);
   }
   const ext = extname(name).toLowerCase();

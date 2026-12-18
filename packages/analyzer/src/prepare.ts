@@ -199,11 +199,13 @@ function collectLanguageStats(repoDir: string): string {
     for (const item of readdirSync(dir, { withFileTypes: true })) {
       if (item.isSymbolicLink()) continue;
       if (item.isDirectory()) {
-        if (IGNORED_DIRS.has(item.name)) continue;
+        if (IGNORED_DIRS.has(item.name.toLowerCase())) continue;
         walk(join(dir, item.name), depth + 1);
       } else {
         if (isSensitiveFile(item.name)) continue;
-        const lang = EXT_TO_LANG[extname(item.name).toLowerCase()];
+        const lower = item.name.toLowerCase();
+        if (lower.endsWith(".min.js") || lower.endsWith(".min.css")) continue;
+        const lang = EXT_TO_LANG[extname(lower)];
         if (lang) {
           counts.set(lang, (counts.get(lang) ?? 0) + 1);
           total += 1;

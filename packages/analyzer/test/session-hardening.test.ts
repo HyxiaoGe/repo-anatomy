@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { DOMAIN_TAGS } from "@repo-anatomy/schema";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parsePositiveNumber } from "../src/config.js";
+import { buildRepoBrief } from "../src/prepare.js";
 import { assertReadableSourceFile, safeResolveInRepo } from "../src/safe-fs.js";
 import { createHardenedSession } from "../src/session.js";
 import {
@@ -143,6 +144,43 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
 
     // repo_search never leaks secrets from .env, .git/config, private.pem, auth.json
     expect(executeRepoSearch(repoRoot, "FAKE_SECRET_TOKEN", ".")).toBe("(no matches)");
+  });
+
+  it("blocks case-variant ignored directories (.GIT/config, NODE_MODULES) and .htpasswd / uppercase secrets across tools", () => {
+    const repoRoot = makeTempDir("anatomy-case-");
+    mkdirSync(join(repoRoot, ".git"), { recursive: true });
+    mkdirSync(join(repoRoot, "NODE_MODULES", "pkg"), { recursive: true });
+    writeFileSync(join(repoRoot, ".git", "config"), "url = FAKE_CASE_SECRET_GIT\n");
+    writeFileSync(join(repoRoot, "NODE_MODULES", "pkg", "index.js"), "const x = 'FAKE_CASE_SECRET_NM';\n");
+    writeFileSync(join(repoRoot, "NODE_MODULES", "pkg", "helper.py"), "x = 'FAKE_CASE_SECRET_PY'\n");
+    writeFileSync(join(repoRoot, ".htpasswd"), "admin:FAKE_CASE_SECRET_HTPASSWD\n");
+    writeFileSync(join(repoRoot, "AUTH.JSON"), "{\"token\":\"FAKE_CASE_SECRET_AUTH\"}\n");
+    writeFileSync(join(repoRoot, "PRIVATE.PEM"), "FAKE_CASE_SECRET_PEM\n");
+    writeFileSync(join(repoRoot, "PACKAGE-LOCK.JSON"), "{}\n");
+    writeFileSync(join(repoRoot, "APP.MIN.JS"), "var a=1;\n");
+    writeFileSync(join(repoRoot, "main.ts"), "export const ok = 1;\n");
+
+    expect(() => safeResolveInRepo(repoRoot, ".GIT/config")).toThrow(/ignored directory/);
+    expect(() => safeResolveInRepo(repoRoot, "NODE_MODULES/pkg/index.js")).toThrow(/ignored directory/);
+    expect(() => assertReadableSourceFile(safeResolveInRepo(repoRoot, ".htpasswd"), ".htpasswd")).toThrow(/Sensitive file/);
+    expect(() => assertReadableSourceFile(safeResolveInRepo(repoRoot, "AUTH.JSON"), "AUTH.JSON")).toThrow(/Sensitive file/);
+    expect(() => assertReadableSourceFile(safeResolveInRepo(repoRoot, "PACKAGE-LOCK.JSON"), "PACKAGE-LOCK.JSON")).toThrow(/Lockfile/);
+    expect(() => assertReadableSourceFile(safeResolveInRepo(repoRoot, "APP.MIN.JS"), "APP.MIN.JS")).toThrow(/Minified/);
+
+    // repo_tree hides NODE_MODULES, .git, .htpasswd, AUTH.JSON, PRIVATE.PEM
+    expect(executeRepoTree(repoRoot, ".", 3).text.split("\n")).toEqual([
+      "APP.MIN.JS",
+      "main.ts",
+      "PACKAGE-LOCK.JSON",
+    ]);
+
+    // buildRepoBrief language stats ignores NODE_MODULES/*.js so JavaScript does not pollute TypeScript stats
+    const brief = buildRepoBrief(repoRoot);
+    expect(brief).toContain("TypeScript: 100% (1 files)");
+    expect(brief).not.toContain("JavaScript");
+
+    // rg --glob-case-insensitive + !.htpasswd excludes all case-variant secrets and ignored dirs
+    expect(executeRepoSearch(repoRoot, "FAKE_CASE_SECRET", ".")).toBe("(no matches)");
   });
 
   it("blocks symlink escapes and path traversal in safe-fs", () => {
