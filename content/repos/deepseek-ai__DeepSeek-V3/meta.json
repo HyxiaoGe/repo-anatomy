@@ -1,0 +1,29 @@
+{
+  "oneLiner": "DeepSeek-V3 官方开源仓库，提供基于 PyTorch 与 Triton 的 671B 参数 MoE 模型轻量级参考推理实现、FP8 块级量化算子及权重转换工具。",
+  "primaryLanguage": "Python",
+  "domains": [
+    "ai-ml"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "inference/generate.py",
+    "inference/model.py",
+    "inference/kernel.py",
+    "inference/convert.py",
+    "inference/fp8_cast_bf16.py"
+  ],
+  "competitors": [
+    "deepseek-ai/DeepSeek-V2"
+  ],
+  "lang": "zh-CN",
+  "slug": "deepseek-ai__DeepSeek-V3",
+  "ownerRepo": "deepseek-ai/DeepSeek-V3",
+  "repoId": 908531752,
+  "repoUrl": "https://github.com/deepseek-ai/DeepSeek-V3",
+  "commitSha": "9b4e9788e4a3a731f7567338ed15d3ec549ce03b",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1184,
+  "hasMermaid": true
+}
