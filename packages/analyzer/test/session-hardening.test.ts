@@ -111,7 +111,7 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     );
   });
 
-  it("blocks .env, .git/config, and other sensitive files across repo_read, repo_tree, and repo_search (while allowing .env.example)", () => {
+  it("blocks .env, .git/config, and other sensitive files across repo_read, repo_tree, and repo_search (while allowing .env.example)", async () => {
     const repoRoot = makeTempDir("anatomy-secrets-");
     mkdirSync(join(repoRoot, ".git"), { recursive: true });
     writeFileSync(join(repoRoot, ".env"), "GEMINI_API_KEY=FAKE_SECRET_TOKEN_123\n");
@@ -144,10 +144,10 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     expect(tree.text.split("\n")).toEqual([".env.example", "main.ts"]);
 
     // repo_search never leaks secrets from .env, .git/config, private.pem, auth.json
-    expect(executeRepoSearch(repoRoot, "FAKE_SECRET_TOKEN", ".")).toBe("(no matches)");
+    expect(await executeRepoSearch(repoRoot, "FAKE_SECRET_TOKEN", ".")).toBe("(no matches)");
   });
 
-  it("blocks case-variant ignored directories (.GIT/config, NODE_MODULES) and .htpasswd / uppercase secrets across tools", () => {
+  it("blocks case-variant ignored directories (.GIT/config, NODE_MODULES) and .htpasswd / uppercase secrets across tools", async () => {
     const repoRoot = makeTempDir("anatomy-case-");
     mkdirSync(join(repoRoot, ".git"), { recursive: true });
     mkdirSync(join(repoRoot, "NODE_MODULES", "pkg"), { recursive: true });
@@ -181,7 +181,7 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     expect(brief).not.toContain("JavaScript");
 
     // rg --glob-case-insensitive + !.htpasswd excludes all case-variant secrets and ignored dirs
-    expect(executeRepoSearch(repoRoot, "FAKE_CASE_SECRET", ".")).toBe("(no matches)");
+    expect(await executeRepoSearch(repoRoot, "FAKE_CASE_SECRET", ".")).toBe("(no matches)");
   });
 
   it("blocks symlink escapes and path traversal in safe-fs", () => {
@@ -194,18 +194,38 @@ describe("Phase 0: Hardened Pi SDK Session & Security Regression", () => {
     expect(() => safeResolveInRepo(repoRoot, "/etc/hosts")).toThrow(/Absolute paths are forbidden/);
   });
 
-  it("rejects ripgrep argument injection and returns exact relative paths even under symlinked /var tmpdir", () => {
+  it("rejects ripgrep argument injection and returns exact relative paths even under symlinked /var tmpdir", async () => {
     const repoRoot = makeTempDir("anatomy-rg-");
     mkdirSync(join(repoRoot, "src"), { recursive: true });
     writeFileSync(join(repoRoot, "src", "main.ts"), "export const hello = 'world';\n");
 
-    expect(() => executeRepoSearch(repoRoot, "--pre=sh", ".")).toThrow(
+    await expect(executeRepoSearch(repoRoot, "--pre=sh", ".")).rejects.toThrow(
       /cannot start with '-'/,
     );
-    expect(executeRepoSearch(repoRoot, "hello", ".")).toBe(
+    await expect(executeRepoSearch(repoRoot, "[unclosed", ".")).rejects.toThrow(/rg failed/);
+    expect(await executeRepoSearch(repoRoot, "hello", ".")).toBe(
       "src/main.ts:1:export const hello = 'world';",
     );
     expect(executeRepoTree(repoRoot, ".", 2).text).toBe("src/\nsrc/main.ts");
+  });
+
+  it("streams rg output and caps matches globally at 50 without ENOBUFS on multi-MB match sets (libuv regression)", async () => {
+    const repoRoot = makeTempDir("anatomy-rg-massive-");
+    mkdirSync(join(repoRoot, "src"), { recursive: true });
+    const padding = "x".repeat(140);
+    const fileBody = Array.from(
+      { length: 50 },
+      (_, j) => `void uv_handle_tick_${j}(void) { /* ${padding} */ }`,
+    ).join("\n");
+    // 220 files * 50 matches * ~180 bytes = ~2 MB raw rg stdout (4x the old 512KB maxBuffer)
+    for (let i = 0; i < 220; i++) {
+      writeFileSync(join(repoRoot, "src", `file_${i}.c`), `${fileBody}\n`);
+    }
+
+    const output = await executeRepoSearch(repoRoot, "uv_handle_tick_", ".");
+    const lines = output.split("\n");
+    expect(lines).toHaveLength(50);
+    expect(lines[0]).toMatch(/^src\/file_\d+\.c:\d+:void uv_handle_tick_/);
   });
 
   it("validates numeric env config values safely", () => {

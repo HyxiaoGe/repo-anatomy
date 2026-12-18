@@ -1,6 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { SubmitReportArgsSchema, type ReportDraft } from "@repo-anatomy/schema";
 import { z } from "zod";
@@ -147,11 +148,14 @@ const RepoReadArgsSchema = z.object({
   endLine: z.number().int().positive().optional(),
 });
 
-export function executeRepoSearch(
+const MAX_SEARCH_MATCHES = 50;
+const SEARCH_TIMEOUT_MS = 5000;
+
+export async function executeRepoSearch(
   repoRoot: string,
   pattern: string,
   relPath = ".",
-): string {
+): Promise<string> {
   if (pattern.startsWith("-")) {
     throw new Error("Search pattern cannot start with '-'");
   }
@@ -164,47 +168,108 @@ export function executeRepoSearch(
     globArgs.push("--glob", glob);
   }
 
-  const res = spawnSync(
-    "rg",
-    [
-      "--no-config",
-      "--glob-case-insensitive",
-      "--line-number",
-      "--no-heading",
-      "--color",
-      "never",
-      "--max-count",
-      "50",
-      "--max-columns",
-      "200",
-      "--max-columns-preview",
-      ...globArgs,
-      "--regexp",
-      pattern,
-      "--",
-      relTarget,
-    ],
-    {
-      cwd: canonicalRoot,
-      encoding: "utf8",
-      timeout: 5000,
-      maxBuffer: 512 * 1024,
-    },
-  );
+  return new Promise<string>((resolvePromise, rejectPromise) => {
+    const child = spawn(
+      "rg",
+      [
+        "--no-config",
+        "--glob-case-insensitive",
+        "--line-number",
+        "--no-heading",
+        "--color",
+        "never",
+        "--max-count",
+        String(MAX_SEARCH_MATCHES),
+        "--max-columns",
+        "200",
+        "--max-columns-preview",
+        ...globArgs,
+        "--regexp",
+        pattern,
+        "--",
+        relTarget,
+      ],
+      {
+        cwd: canonicalRoot,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
 
-  if (res.error) {
-    throw res.error;
-  }
-  if (res.status !== 0 && res.status !== 1) {
-    throw new Error(`rg failed (exit ${res.status}): ${res.stderr.trim()}`);
-  }
-  const lines = res.stdout
-    .split("\n")
-    .filter(Boolean)
-    .slice(0, 50)
-    .map((line) => line.replace(/^\.\//, ""));
+    const lines: string[] = [];
+    const stdoutDecoder = new StringDecoder("utf8");
+    let partial = "";
+    let stderr = "";
+    let reachedLimit = false;
+    let timedOut = false;
+    let settled = false;
 
-  return lines.length > 0 ? lines.join("\n") : "(no matches)";
+    const finish = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+
+    const pushLine = (raw: string): void => {
+      const cleaned = raw.replace(/\r$/, "");
+      if (!cleaned) return;
+      lines.push(cleaned.replace(/^\.\//, ""));
+    };
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, SEARCH_TIMEOUT_MS);
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (reachedLimit) return;
+      partial += stdoutDecoder.write(chunk);
+      const parts = partial.split("\n");
+      partial = parts.pop() ?? "";
+      for (const part of parts) {
+        pushLine(part);
+        if (lines.length >= MAX_SEARCH_MATCHES) {
+          reachedLimit = true;
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.kill("SIGTERM");
+          break;
+        }
+      }
+    });
+
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 8192) {
+        stderr += chunk.toString("utf8", 0, 8192 - stderr.length);
+      }
+    });
+
+    child.on("error", (err) => {
+      finish(() => rejectPromise(err));
+    });
+
+    child.on("close", (code) => {
+      finish(() => {
+        if (timedOut) {
+          rejectPromise(new Error(`rg search timed out after ${SEARCH_TIMEOUT_MS}ms`));
+          return;
+        }
+        if (reachedLimit) {
+          resolvePromise(lines.slice(0, MAX_SEARCH_MATCHES).join("\n"));
+          return;
+        }
+        partial += stdoutDecoder.end();
+        if (partial && lines.length < MAX_SEARCH_MATCHES) {
+          pushLine(partial);
+        }
+        if (code !== 0 && code !== 1) {
+          rejectPromise(new Error(`rg failed (exit ${code}): ${stderr.trim()}`));
+          return;
+        }
+        resolvePromise(lines.length > 0 ? lines.join("\n") : "(no matches)");
+      });
+    });
+  });
 }
 
 export function executeRepoTree(
@@ -279,7 +344,7 @@ export function createAnatomyTools(
     parameters: asPiParameters(RepoSearchArgsSchema),
     async execute(_toolCallId, rawParams) {
       const { pattern, path: relPath } = RepoSearchArgsSchema.parse(rawParams ?? {});
-      const text = executeRepoSearch(canonicalRoot, pattern, relPath);
+      const text = await executeRepoSearch(canonicalRoot, pattern, relPath);
       return {
         content: [{ type: "text", text: appendBudgetNotice(text, state) }],
         details: {},
