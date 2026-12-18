@@ -1,0 +1,31 @@
+{
+  "oneLiner": "Google 官方开源的终端 AI Agent，面向企业级 Gemini Code Assist 工作流，集成多轮对话引擎、事件驱动工具调度、策略安全护栏与 MCP/A2A 生态。",
+  "primaryLanguage": "TypeScript",
+  "domains": [
+    "llm-agent"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "packages/cli/index.ts",
+    "packages/cli/src/gemini.tsx",
+    "packages/core/src/core/client.ts",
+    "packages/core/src/core/turn.ts",
+    "packages/core/src/scheduler/scheduler.ts"
+  ],
+  "competitors": [
+    "anthropics/claude-code",
+    "openai/codex",
+    "google-gemini/gemini-api-cli"
+  ],
+  "lang": "zh-CN",
+  "slug": "google-gemini__gemini-cli",
+  "ownerRepo": "google-gemini/gemini-cli",
+  "repoId": 968197216,
+  "repoUrl": "https://github.com/google-gemini/gemini-cli",
+  "commitSha": "d2cc59adf56107c77deb2bf633a1d4e4886e954a",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1833,
+  "hasMermaid": true
+}
