@@ -1,5 +1,6 @@
 {
-  "oneLiner": "DeepSeek-V3 官方开源仓库，提供基于 PyTorch 与 Triton 的 671B 参数 MoE 模型轻量级参考推理实现、FP8 块级量化算子及权重转换工具。",
+  "oneLiner": "DeepSeek-V3（671B 总参数 / 37B 激活参数）MoE 大语言模型的官方开源仓库，内含权重说明、评测基线及基于 PyTorch 与 Triton 的轻量级分布式推理参考实现。",
+  "bestFor": "适合大模型架构研究者深入学习 MLA 注意力吸收、DeepSeekMoE 路由与 FP8 块级量化内核实现，或作为基于开源权重进行多机推理部署的起点。",
   "primaryLanguage": "Python",
   "domains": [
     "ai-ml"
@@ -13,6 +14,10 @@
     "inference/fp8_cast_bf16.py"
   ],
   "competitors": [
+    "sgl-project/sglang",
+    "vllm-project/vllm",
+    "InternLM/lmdeploy",
+    "NVIDIA/TensorRT-LLM",
     "deepseek-ai/DeepSeek-V2"
   ],
   "lang": "zh-CN",
@@ -23,7 +28,7 @@
   "commitSha": "9b4e9788e4a3a731f7567338ed15d3ec549ce03b",
   "generatedAt": "2026-12-18",
   "model": "google/gemini-4-hydrogen",
-  "promptVersion": "0.7.1",
-  "costUsd": 0.1184,
+  "promptVersion": "1.0.0",
+  "costUsd": 0.1458,
   "hasMermaid": true
 }

@@ -1,26 +1,23 @@
 {
-  "oneLiner": "用 Go 编写的高性能反向代理与内网穿透工具，支持 TCP/UDP/HTTP/HTTPS 及 P2P 模式。",
+  "oneLiner": "用 Go 编写的高性能反向代理与内网穿透工具，支持 TCP/UDP/HTTP/HTTPS 暴露及 P2P 直连。",
+  "bestFor": "需要将 NAT 或防火墙后的内网服务（如 SSH、Web 应用、数据库或游戏服务器）安全暴露到公网的开发者与运维团队",
   "primaryLanguage": "Go",
   "domains": [
     "networking"
   ],
   "difficulty": "intermediate",
   "coreEntrypoints": [
-    "cmd/frps/root.go",
+    "cmd/frps/main.go",
     "cmd/frpc/main.go",
     "server/service.go",
-    "server/control.go",
     "client/service.go",
-    "client/control.go",
-    "server/proxy/proxy.go",
-    "pkg/msg/handler.go"
+    "server/control.go",
+    "client/control.go"
   ],
   "competitors": [
-    "rapiz1/rathole",
     "ehang-io/nps",
-    "cloudflare/cloudflared",
-    "jpillora/chisel",
-    "inconshreveable/ngrok"
+    "rapiz1/rathole",
+    "cloudflare/cloudflared"
   ],
   "lang": "zh-CN",
   "slug": "fatedier__frp",
@@ -30,7 +27,7 @@
   "commitSha": "c05d14aa566b2e40727842a13433b8d965cd33f0",
   "generatedAt": "2026-12-18",
   "model": "google/gemini-4-hydrogen",
-  "promptVersion": "0.7.0",
-  "costUsd": 0.1542,
+  "promptVersion": "1.0.1",
+  "costUsd": 0.3018,
   "hasMermaid": true
 }

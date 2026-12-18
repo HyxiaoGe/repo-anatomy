@@ -1,148 +1,168 @@
-# localsend/localsend 源码导读
+# localsend/localsend 项目透视与源码解读
 
-> 开源跨平台局域网文件与消息传输工具（AirDrop 替代品），采用 Rust 核心协议引擎与 Flutter 多端 UI 混合架构，支持基于 HTTPS 与 TLS 证书指纹固定的安全点对点传输。
+> 开源跨平台局域网文件与消息互传工具，基于自签名证书与本地 REST API 实现无需互联网的“跨平台版 AirDrop”。
 
 - **主语言**：Dart
-- **领域**：网络与协议 / 桌面与移动应用
-- **阅读难度**：进阶
-- **核心入口**：`packages/core/src/lib.rs`, `packages/core/src/http/server/mod.rs`, `packages/core/src/http/client/mod.rs`, `packages/core/src/discovery/mod.rs`, `packages/localsend_isolates/lib/isolate.dart`, `app/lib/main.dart`, `cli/src/main.rs`
-- **同类竞品**：`schollz/croc`
+- **领域**：桌面与移动应用 / 网络与协议
+- **适用场景**：适合需要在 Windows、macOS、Linux、Android、iOS 等多设备间高速离线传输文件或文本、且不想依赖云盘或第三方服务器的用户与内网团队。
+- **源码阅读难度**：进阶
+- **核心入口**：`app/lib/main.dart`, `app/lib/provider/network/server/server_provider.dart`, `packages/localsend_isolates/lib/src/task/discovery/discovery.dart`, `packages/core/src/lib.rs`, `packages/core/src/discovery/mod.rs`, `packages/core/src/http/server/mod.rs`
+- **同类竞品**：`syncthing/syncthing`, `schollz/croc`
 - **生成信息**：由 `google/gemini-4-hydrogen` 基于 commit `c9c3e3f` 生成于 2026-12-18
 
-## 1. 一句话定位与走红背景
+## 1. 它是干嘛的与走红背景
 
-LocalSend 是一款免费开源的跨平台局域网文件与消息传输工具，定位为**全平台通用的 AirDrop 替代品**。它不依赖互联网连接或任何第三方中继服务器，而是通过局域网内的 REST API 与动态生成的自签名 HTTPS/TLS 证书，实现 Windows、macOS、Linux、Android、iOS 以及命令行之间的快速安全点对点传输。
+在日常办公与多设备协同中，跨操作系统传输文件往往面临“苹果 AirDrop 不兼容安卓与 Windows、微信/云盘受限于网速与文件大小、数据线插拔繁琐”的痛点。LocalSend 通过在局域网内直接运行本地 HTTPS REST 服务，实现了完全离线、端到端加密、不依赖任何第三方服务器或账号体系的近场互传体验。
 
-根据 GitHub 外部元数据，该项目创建于 2022 年 12 月，目前已积累 **104,614 Stars** 与 **6,102 Forks**。其走红的核心原因在于精准切中了跨生态（尤其是苹果设备与 Windows/Android/Linux 之间）近场高速互传文件的长期痛点——无需登录账号、无文件大小限制、开箱即用且完全开源。
+它不仅覆盖 Windows、macOS、Linux、Android、iOS 与 Fire OS 六大平台，还额外提供无客户端时的浏览器 Web 分享模式以及独立的 CLI/服务端实现。凭借零配置开箱即用的体验与高透明度开源协议，LocalSend 在 GitHub 上已获得超过 10.4 万星标，成为目前最受开发者与普通用户欢迎的开源跨平台局域网传输方案之一。
 
-## 2. 核心架构图
+## 2. 核心工作原理
 
-LocalSend 经历了从纯 Dart 实现向 **Rust 核心 + Flutter 多端 UI** 混合架构的演进。核心协议与网络 I/O 下沉至统一的 Rust Workspace，上层分别驱动跨平台桌面/移动应用与命令行工具：
-
-1. **Rust 核心协议引擎（`packages/core`）**：
-   - 通过 Cargo Feature 按需裁剪模块（`crypto`、`discovery`、`http`、`multicast`、`webrtc`），详见 [`packages/core/Cargo.toml#L55-L63`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/Cargo.toml#L55-L63) 与 [`packages/core/src/lib.rs#L1-L11`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/lib.rs#L1-L11)。
-   - **设备发现（`discovery` / `multicast`）**：结合 IPv4/IPv6 UDP 组播广播与并发子网扫描（`SCAN_CONCURRENCY = 50`），支持多通道（`DeviceChannel`）状态维护与回拨确认，见 [`packages/core/src/discovery/mod.rs#L32-L34`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L32-L34) 和 [`packages/core/src/discovery/mod.rs#L89-L127`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L89-L127)。
-   - **安全传输（`http/server` & `http/client`）**：基于 `hyper`、`reqwest` 与 `rustls` 实现双栈（IPv4/IPv6）HTTP/HTTPS REST 服务（兼容 v2/v3 协议及浏览器 Web 分享），并在 TLS 握手阶段校验对端证书 SHA-256 指纹，见 [`packages/core/src/http/server/mod.rs#L217-L246`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L217-L246) 与 [`packages/core/src/http/client/mod.rs#L67-L96`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L67-L96)。
-
-2. **FFI 与 Isolate 调度层（`packages/localsend_isolates`）**：
-   - 利用 `flutter_rust_bridge` 桥接 Rust 核心库，并在 Dart 侧通过 Child Isolates（如 `server_isolate.dart`、`upload_isolate.dart`）将 HTTP 服务端、文件分块上传与状态同步隔离在独立线程中执行，通过事件流与主 UI 线程通信，见 [`packages/localsend_isolates/lib/isolate.dart#L1-L29`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/isolate.dart#L1-L29)。
-
-3. **多端应用层**：
-   - **Flutter 客户端（`app/`）**：基于 Refena 进行响应式状态管理，封装了托盘、窗口、快捷键及前后台生命周期监听，见 [`app/lib/main.dart#L27-L112`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L27-L112)。
-   - **CLI 与信令服务器（`cli/`、`server/`）**：`cli/` 直接依赖 `packages/core` 提供的异步能力，提供无头终端交互/脚本化传输（[`cli/src/main.rs#L16-L70`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/cli/src/main.rs#L16-L70)）；`server/` 是基于 axum 的 WebRTC 信令服务器（提供 `/v1/ws` WebSocket 端点），只复用 `packages/core` 的信令消息类型。
+LocalSend 的默认局域网传输围绕 **“本地发现 → 身份校验 → 会话协商 → 流式传输”** 展开，局域网直连模式下全程不经过任何互联网服务器：
 
 ```mermaid
 flowchart TD
-    subgraph Apps["上层应用层"]
-        FlutterApp["Flutter GUI 客户端 (app/lib/main.dart)"]
-        RustCli["Rust CLI 工具 (cli/src/main.rs)"]
-        RustServer["WebRTC 信令服务器 (server/)"]
-    end
-
-    subgraph Bridge["Dart-Rust 桥接与隔离层"]
-        Isolates["localsend_isolates (Dart Child Isolates)"]
-        FRB["flutter_rust_bridge FFI"]
-    end
-
-    subgraph Core["Rust 核心引擎 (packages/core)"]
-        Discovery["discovery & multicast (设备发现)"]
-        HttpServer["http/server (Hyper + Rustls 双栈服务)"]
-        HttpClient["http/client (Reqwest + 指纹固定)"]
-        Crypto["crypto (自签名证书 & 密钥)"]
-        WebRTC["webrtc (点对点信令与传输)"]
-    end
-
-    FlutterApp --> Isolates
-    Isolates --> FRB
-    FRB --> Core
-    RustCli --> Core
-    RustServer --> Core
-
-    Discovery --> HttpClient
-    HttpServer --> Crypto
-    HttpClient --> Crypto
+  A["1. 设备上线与发现"] -->|"UDP 组播宣告"| B["局域网邻居"]
+  A -->|"1秒未确认时升级"| C["并发子网 HTTP 扫描"]
+  B -->|"向宣告方回传设备信息"| D["建立已确认设备列表"]
+  C -->|"直接探测端口"| D
+  D -->|"2. 发起传输准备 (HTTPS/mTLS)"| E["校验证书 SHA-256 指纹"]
+  E -->|"接收方确认并分配会话与文件令牌"| F["3. 流式分块上传文件"]
+  F -->|"开启校验选项时"| G["接收端核对 SHA-256 摘要并落盘"]
 ```
 
-## 3. 源码阅读路线
+1. **分级设备发现**：应用启动后默认先发送 UDP 组播宣告并探测已收藏设备；只有在 1 秒宽限期内未确认到任何设备时，才会自动升级为并发子网 HTTP 扫描，既减少广播风暴又兼容禁用组播的路由器环境。只有当本机服务端处于运行状态时，设备才会应答其他邻居的组播宣告。
+2. **基于证书指纹的零配置信任**：每台设备首次运行都会在本地生成一对 RSA-2048 自签名证书，其 SHA-256 指纹即为设备身份。在默认的 HTTPS 模式下，双方在 TLS 握手阶段直接核对证书指纹（不依赖外部 CA 机构），防止局域网内冒充；若用户手动切换为明文 HTTP 模式，则退化为依赖设备自报指纹。
+3. **两阶段协商与流式传输**：发送方先向接收方发起“准备上传”请求（附带文件清单、大小与可选 PIN 码），接收方弹窗确认后返回本次会话 ID 与每个文件的独立上传令牌；随后发送方按令牌流式上传文件内容，若接收端开启了校验选项，会在写入完成后比对发送方提供的 SHA-256 摘要。
 
-### Step 1：Workspace 结构与 Rust 核心库入口
+## 3. 真本事与适用边界
 
-从核心库清单 [`packages/core/Cargo.toml#L1-L64`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/Cargo.toml#L1-L64) 与根工作区 `Cargo.toml` 出发，可以看到整个 Rust 侧由 `cli`、`packages/core`、`packages/localsend_isolates/rust` 和 `server` 四个成员组成。核心库入口 [`packages/core/src/lib.rs#L1-L11`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/lib.rs#L1-L11) 通过 Cargo Feature 条件编译（[`packages/core/Cargo.toml#L55-L63`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/Cargo.toml#L55-L63)）暴露 `crypto`、`discovery`、`http`、`multicast`、`webrtc` 等子模块，是所有端侧共享的协议基座。
+### 真本事
 
-**源码定位**：[`packages/core/Cargo.toml#L1-L64`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/Cargo.toml#L1-L64)（`localsend`）；[`packages/core/src/lib.rs#L1-L16`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/lib.rs#L1-L16)（`discovery`）
+- 核心 HTTP 服务、设备发现与流式上传均已下沉至 Rust 核心并运行在独立后台隔离区中，Flutter 仅负责界面渲染与状态编排，大文件传输与网络扫描不会阻塞主线程 UI。
+  *源码依据：[`app/lib/provider/network/server/server_provider.dart#L24-L31`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/server/server_provider.dart#L24-L31)（`serverProvider`）；[`packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L19-L24`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L19-L24)（`DiscoveryService`）；[`packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L10-L31`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L10-L31)（`HttpUploadService`） · → 源码 Step 1*
+- HTTPS 模式下实现了完整的零配置自签名证书固定机制：客户端在 TLS 握手期即校验对端证书 SHA\-256 指纹，服务端在注册与准备上传阶段也核对 mTLS 客户端证书指纹，无需外部 CA 即可防止内网冒充。
+  *源码依据：[`packages/core/src/crypto/cert.rs#L32-L56`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/crypto/cert.rs#L32-L56)（`generate_self_signed`）；[`packages/core/src/http/client/server_cert_verifier.rs#L55-L115`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/server_cert_verifier.rs#L55-L115)（`PinnedServerCertVerifier`）；[`packages/core/src/http/server/v2.rs#L168-L183`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L168-L183)（`register`）；[`packages/core/src/http/server/v2.rs#L273-L286`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L273-L286)（`sender_fingerprint`） · → 亮点 1*
+- 采用分级设备发现策略，默认先以低开销 UDP 组播与收藏设备探测为主，仅在 1 秒内无确认设备时才升级为并发子网 HTTP 扫描，并单独记录仅听到组播但未响应的设备以辅助排查防火墙拦截。
+  *源码依据：[`app/lib/provider/network/scan_facade.dart#L12-L35`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/scan_facade.dart#L12-L35)（`StartSmartScan`）；[`packages/core/src/discovery/mod.rs#L503-L512`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L503-L512)（`unconfirmed_devices`）；[`packages/core/src/discovery/mod.rs#L587-L601`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L587-L601)（`answer_announcement`） · → 源码 Step 2*
 
-### Step 2：设备发现与多通道确认引擎
+### 局限与不适用边界
 
-进入 [`packages/core/src/discovery/mod.rs#L50-L150`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L50-L150)，了解局域网设备是如何被发现与确认的。`DiscoveryState` 维护了设备信息、TLS 身份凭证及 `DeviceStore`；它既应答 UDP 组播公告（由 `answer_announcement` 回发注册请求），也通过 HTTP 注册请求主动探测设备（[`packages/core/src/discovery/mod.rs#L178-L208`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L178-L208) 中的 `probe` 方法，可用于已知地址与并发子网扫描），并在收到合法 HTTPS 响应时提取对端证书指纹作为唯一设备标识。
+- v2 协议接收端采用单会话互斥槽位设计，同一时间只能处理一个待确认或进行中的接收会话，若其他设备同时发起发送请求会直接收到 409 冲突响应。
+  *源码依据：[`packages/core/src/http/server/mod.rs#L64-L65`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L64-L65)（`session`）；[`packages/core/src/http/server/v2.rs#L292-L305`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L292-L305)（`slot`）*
+- 受限于移动端系统后台挂起策略，应用切入后台期间 HTTP 监听套接字（iOS\/Android）与 UDP 组播套接字（iOS）可能被系统静默回收，导致后台挂起时无法持续被发现或接收文件（切回前台时应用会自动检测并重新绑定）；此外若手动关闭 HTTPS 改用明文 HTTP，将无法校验证书指纹，只能依赖对端自报身份。
+  *源码依据：[`app/lib/main.dart#L67-L78`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L67-L78)（`ensureRunning`）；[`packages/core/src/http/server/v2.rs#L66-L76`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L66-L76)（`sender_fingerprint`）；[`packages/core/src/discovery/mod.rs#L194-L199`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L194-L199)（`ProtocolType`）*
+- 核心定位是即时点对点互传，不具备后台持续目录同步能力；默认的局域网直连模式也无法直接跨公网传输（跨网场景需借助其可选的 WebRTC 信令通道或配合内网穿透工具）。
+  *依据：经验判断*
 
-**源码定位**：[`packages/core/src/discovery/mod.rs#L50-L79`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L50-L79)（`DiscoveryConfig`）；[`packages/core/src/discovery/mod.rs#L129-L150`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L129-L150)（`DiscoveryState`）
+## 4. 同类项目怎么选
 
-### Step 3：双栈 HTTP\/HTTPS 服务端与会话状态管理
+| 维度 | LocalSend | Syncthing (`syncthing/syncthing`) | croc (`schollz/croc`) | AirDrop / Snapdrop |
+|---|---|---|---|---|
+| **核心定位** | 跨平台即时局域网点对点互传 | 去中心化多端持续文件夹同步 | 命令行加密点对点文件传输（支持公网中继） | 苹果生态原生互传 / 浏览器网页端即时互传 |
+| **网络与发现模型** | UDP 组播 + 分级 HTTP 子网扫描，纯局域网直连 | 全球发现服务器 + 本地发现，支持 NAT 穿透与中继 | 密码短语配对 + 公共/自建中继服务器，兼顾内网与公网 | AirDrop 依赖蓝牙+Wi-Fi 直连；Snapdrop 依赖 WebSocket 信令 + WebRTC |
+| **安全与信任方式** | 本地自签名 RSA-2048 证书 + SHA-256 指纹固定（HTTPS 模式） | 设备 ID（证书指纹）双向授权配对 | PAKE 端到端密钥协商 | AirDrop 绑定苹果账号与系统级加密；Snapdrop 依赖浏览器 TLS/DTLS |
+| **交互形态** | 全平台原生 GUI（Flutter）+ 独立 CLI / Server | Web 管理台 + 后台守护进程 + 移动端客户端 | 纯命令行工具 | 深度系统分享菜单 / 零安装浏览器页面 |
 
-阅读 [`packages/core/src/http/server/mod.rs#L217-L246`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L217-L246) 的 `start_with_port`，追踪接收端如何同时绑定 IPv4 与 IPv6 监听端口，并通过 `ConnectionLimiter` 限制总连接数与单 IP 并发数。核心状态 `AppState`（[`packages/core/src/http/server/mod.rs#L71-L93`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L71-L93)）还集成了 v2 协议单会话槽位、PIN 码防爆破计数（`pin_attempts`）以及浏览器 Web 分享状态。
+**选型建议**：
+- **手机与电脑之间临时互传照片、安装包、文档或文本**：优先选 **LocalSend**，无需安装命令行或配置目录同步规则，跨 Windows/macOS/Linux/Android/iOS 开箱即用。
+- **需要多台设备长期保持某个目录自动一致**：选 `syncthing/syncthing`，它专为后台增量同步与断点续传设计，而非单次手动发送。
+- **两台设备不在同一局域网、需要跨越防火墙或公网传大文件**：选 `schollz/croc`，可通过中继和口令直接完成跨网传输。
+- **仅在纯苹果设备间使用且追求系统原生零感知体验**：直接使用系统自带 AirDrop 即可；若对方不方便装客户端，LocalSend 的内置 Web 分享模式或 Snapdrop 这类网页方案更合适。
 
-**源码定位**：[`packages/core/src/http/server/mod.rs#L71-L93`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L71-L93)（`AppState`）；[`packages/core/src/http/server/mod.rs#L217-L246`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L217-L246)（`start_with_port`）
+## 5. 项目健康度
 
-### Step 4：协议版本抽象与流式上传客户端
+从仓库工程结构与配置来看，LocalSend 的维护成熟度较高：
+- **多平台 CI/CD 流水线完善**：`.github/workflows/` 下配置了统一 `ci.yml` 及针对 Android APK、Windows（EXE/ZIP/CLI/Winget）、Linux（AppImage/DEB/RPM/TAR/CLI）的自动化构建与发布流程。
+- **模块化 Cargo Workspace 与测试覆盖**：根目录 `Cargo.toml` 统一管理 `packages/core`、`cli`、`server` 与 `packages/localsend_isolates/rust`，并为开发模式下的 `rsa` 与 `num-bigint-dig` 单独开启 `opt-level = 2` 以加速密钥生成测试；`packages/core` 内置单元测试与集成测试（`packages/core/tests/`），`app/test/` 与 `packages/localsend_isolates/test/` 也分别覆盖了 Dart 侧单元与组件测试。
+- **工具链锁定**：仓库通过 `.fvmrc` 与 `packages/localsend_isolates/rust-toolchain.toml` 明确约束 Flutter 与 Rust 版本，降低跨平台贡献者的环境差异成本。
 
-查看发送端核心 [`packages/core/src/http/client/mod.rs#L66-L187`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L66-L187)。`LsHttpClient` 统一抽象了 V2 与 V3 协议客户端，提供 `register`、`prepare_upload`、`upload` 和 `cancel` 接口；其中 `upload_body`（[`packages/core/src/http/client/mod.rs#L195-L207`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L195-L207)）将文件内容封装为流式 `reqwest::Body` 并实时回调已发送字节数，避免大文件传输占用过多内存。
+---
 
-**源码定位**：[`packages/core/src/http/client/mod.rs#L66-L187`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L66-L187)（`LsHttpClient`）；[`packages/core/src/http/client/mod.rs#L195-L207`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L195-L207)（`upload_body`）
+> **以下为源码深度解读部分**：基于本次实际精读 **14 个仓库文件（共 2265 行内容）** 生成，所有源码定位均锁定于 commit `c9c3e3f`。
 
-### Step 5：Flutter\-Rust Isolate 异步桥接层
+## 6. 源码级架构与模块映射
 
-在 [`packages/localsend_isolates/lib/isolate.dart#L1-L30`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/isolate.dart#L1-L30) 中，可以看到 Flutter 端如何通过 Dart Isolates 与 Rust 核心解耦。该文件导出了服务端事件（如 `HttpServerPrepareUploadEvent`、`HttpServerFileUploadProgressEvent`）、上传事件（`HttpUploadEvent`）以及父级 Isolate 调度接口，确保高吞吐网络传输不会卡顿 UI 渲染。
+LocalSend 采用 **“Flutter 跨平台 UI + Dart Isolate 桥接 + Rust 核心协议栈”** 的三层混合架构，并通过 Cargo Workspace 让桌面/移动端应用、命令行工具与独立服务端共享同一套网络与密码学内核：
 
-**源码定位**：[`packages/localsend_isolates/lib/isolate.dart#L1-L30`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/isolate.dart#L1-L30)（`HttpServerEvent`）
+1. **展示与状态层（`app/lib/`）**：
+   - 使用 `refena` 管理全局状态。[`app/lib/main.dart#L27-L49`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L27-L49) 负责初始化容器并挂载根组件 `LocalSendApp`，[`app/lib/main.dart#L65-L87`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L65-L87) 监听系统前后台生命周期，在移动端恢复前台时触发本地 IP 刷新、服务端保活与组播重建。
+   - [`app/lib/provider/network/server/server_provider.dart#L31-L63`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/server/server_provider.dart#L31-L63) 维护服务端运行状态并同步给后台隔离区；[`app/lib/provider/network/scan_facade.dart#L12-L35`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/scan_facade.dart#L12-L35) 编排“先组播/收藏探测、超时再子网扫描”的分级发现动作。
 
-### Step 6：多端应用入口：Flutter GUI 与 Rust CLI
+2. **隔离区与 FFI 桥接层（`packages/localsend_isolates/`）**：
+   - 通过 `flutter_rust_bridge` 将 Rust 核心能力暴露为异步 Dart API（如 `packages/localsend_isolates/rust/src/api/`）。
+   - [`packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L23-L53`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L23-L53) 封装 `RsDiscovery` 并将其观察结果转换为 `DiscoveryEvent` 流；[`packages/localsend_isolates/lib/src/task/server/http_server.dart#L9-L48`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/server/http_server.dart#L9-L48) 封装 `RsHttpServer` 事件流与请求应答接口；[`packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L19-L60`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L19-L60) 通过流式管道将 Dart 侧文件分块喂给 Rust HTTP 客户端执行上传。
 
-最后对比两个上层应用入口：GUI 客户端入口 [`app/lib/main.dart#L27-L112`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L27-L112) 通过 `preInit` 初始化 Refena 状态容器并挂载托盘、窗口、快捷键与生命周期监听器；而命令行工具入口 [`cli/src/main.rs#L15-L70`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/cli/src/main.rs#L15-L70) 基于 `clap` 解析 `send` 子命令及环境变量，直接驱动 Tokio 异步运行时执行交互式或脚本化传输。
+3. **Rust 协议与安全核心（`packages/core/src/`）**：
+   - [`packages/core/src/lib.rs#L1-L15`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/lib.rs#L1-L15) 按特性门控组织 `crypto`、`discovery`、`http`、`multicast`、`webrtc` 等子模块。
+   - `discovery`（[`packages/core/src/discovery/mod.rs#L553-L613`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L553-L613)）统筹 UDP 组播监听、并发子网扫描与设备状态仓库；`http/server`（[`packages/core/src/http/server/mod.rs#L72-L93`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/mod.rs#L72-L93)）基于 `hyper` + `rustls` 提供 v2/v3 协议路由、Web 分享页与连接限流；`crypto`（[`packages/core/src/crypto/cert.rs#L32-L56`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/crypto/cert.rs#L32-L56)）负责 RSA-2048 自签名证书生成与 SHA-256 指纹提取。
 
-**源码定位**：[`app/lib/main.dart#L27-L112`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L27-L112)（`LocalSendApp`）；[`cli/src/main.rs#L15-L70`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/cli/src/main.rs#L15-L70)（`Command`）
+```mermaid
+flowchart LR
+  subgraph App["Flutter UI 与状态层 (app/lib)"]
+    UI["页面与生命周期监听"] --> Facade["ScanFacade / ServerService"]
+  end
+  subgraph Bridge["Dart Isolate 与 FFI 桥接 (localsend_isolates)"]
+    DiscSvc["DiscoveryService"]
+    SrvSvc["HttpServerService"]
+    UpSvc["HttpUploadService"]
+  end
+  subgraph Core["Rust 核心协议栈 (packages/core)"]
+    DiscCore["discovery 组播与子网扫描"]
+    HttpSrv["http/server (hyper + rustls)"]
+    HttpCli["http/client (指纹固定)"]
+    Crypto["crypto (RSA-2048 / SHA-256)"]
+  end
+  Facade --> DiscSvc --> DiscCore
+  Facade --> SrvSvc --> HttpSrv
+  Facade --> UpSvc --> HttpCli
+  DiscCore --> HttpCli
+  HttpSrv --> Crypto
+  HttpCli --> Crypto
+```
 
-## 4. 3 个值得借鉴的工程亮点
+## 7. 源码阅读路线
 
-### 亮点 1：TLS 握手阶段证书指纹固定与分段超时控制
+### Step 1：应用启动与移动端套接字生命周期自愈
 
-局域网传输难以依赖传统 CA 证书体系。LocalSend 在客户端构建自定义 `rustls::ClientConfig`，支持通过 `expected_fingerprint` 将对端锁定为特定 SHA-256 证书指纹：校验在 TLS 握手阶段完成，指纹不匹配的恶意节点根本无法收到后续 HTTP 请求体。同时，针对用户已选定的固定设备（pinned client），客户端自动启用 5 秒的 `PINNED_CONNECT_TIMEOUT`（仅限 TCP + TLS 握手阶段，不限制等待用户确认及文件流传输时长），兼顾了死链快速失败与大文件传输稳定性。
-
-**源码定位**：[`packages/core/src/http/client/mod.rs#L67-L96`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L67-L96)（`LsHttpClient`）；[`packages/core/src/http/client/mod.rs#L209-L241`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/mod.rs#L209-L241)（`PINNED_CONNECT_TIMEOUT`）
-
-### 亮点 2：高并发子网扫描中的无阻塞事件通道防死锁设计
-
-设备发现引擎在常规 UDP 组播之外，支持对子网进行并发主动探测（`SCAN_CONCURRENCY = 50`）。在向应用层投递发现事件时，代码刻意使用非阻塞的 `event_tx.try_send(event)` 而非异步等待：因为单次子网扫描可能在瞬间确认大量设备，若在扫描并发槽位内阻塞等待消费端通道，会导致持有的扫描守卫无法释放，进而永久锁死该网卡的后续扫描。即使通道满载丢弃事件，设备状态也已先行写入 `DeviceStore`，保证数据一致性。
-
-**源码定位**：[`packages/core/src/discovery/mod.rs#L32-L34`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L32-L34)（`SCAN_CONCURRENCY`）；[`packages/core/src/discovery/mod.rs#L233-L249`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L233-L249)（`emit`）
-
-### 亮点 3：移动端前后台切换时的 Socket 静默失效自愈机制
-
-在 iOS 与 Android 平台上，应用进入后台挂起后，操作系统可能会静默回收处于监听状态的 TCP 与 UDP 组播 Socket，且不会向异步 accept 循环抛出任何错误。Flutter 客户端通过 `LifeCycleWatcher` 监听 `AppLifecycleState.resumed` 状态，在应用回到前台时主动刷新本机 IP、调用 `serverProvider` 的 `ensureRunning()` 探测并重启 HTTP 服务，并在 iOS 上通过 `IsolateDiscoveryRestartAction` 强制重建组播 Socket 绑定，从根本上解决移动端切回前台后“假在线、搜不到”的顽疾。
+从 Flutter 入口 [`app/lib/main.dart#L27-L49`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L27-L49) 进入后，`LocalSendApp` 的 `LifeCycleWatcher`（[`app/lib/main.dart#L64-L87`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L64-L87)）揭示了移动端跨平台网络应用的关键边界：当应用从后台恢复（`AppLifecycleState.resumed`）时，系统可能已静默回收套接字，因此必须主动调用 `serverProvider.ensureRunning()` 重建服务端监听，并在 iOS 上派发 `IsolateDiscoveryRestartAction` 重建组播套接字。
 
 **源码定位**：[`app/lib/main.dart#L64-L87`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/main.dart#L64-L87)（`LifeCycleWatcher`）
 
-## 5. 选型边界与同类对比
+### Step 2：分级设备发现与 Rust 组播\/探测状态机
 
-在跨平台文件传输领域，LocalSend 与常见同类方案在网络拓扑、协议栈及生态定位上有明显差异：
+UI 触发扫描时，[`app/lib/provider/network/scan_facade.dart#L12-L35`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/scan_facade.dart#L12-L35) 调度分级发现策略，经由 [`packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L23-L53`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L23-L53) 调用 Rust 侧的 [`packages/core/src/discovery/mod.rs#L553-L608`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L553-L608)。Rust 核心并行启动 IPv4/IPv6 UDP 组播监听，并将收到的宣告异步派发给 `answer_announcement` 发起 HTTP 注册回拨，确认可达的设备才进入可用列表，未响应者则归入 `unconfirmed_devices` 供用户排查防火墙。
 
-| 维度 | LocalSend | AirDrop | `schollz/croc` | Snapdrop（网页端方案） |
-| :--- | :--- | :--- | :--- | :--- |
-| **核心原理** | 局域网 UDP 组播 + HTTPS REST API | 苹果专属 BLE 发现 + AWDL 点对点 Wi-Fi | 口令协商 + 加密中继/直连 | WebRTC + 中心化信令服务器 |
-| **跨平台能力** | 全平台（Win/macOS/Linux/iOS/Android/CLI） | 仅限 Apple 生态 | 全平台 CLI 为主 | 依赖现代浏览器 |
-| **外网依赖** | 无（纯局域网直连） | 无（设备近场直连） | 跨网传输需中继服务器 | 需公网信令服务器（除非自建） |
-| **安全机制** | 动态自签名 TLS + 握手指纹固定 + 可选 PIN | Apple ID 身份与硬件加密 | PAKE 密码学口令协商 + 端到端加密 | DTLS（依赖信令交换 SDP） |
+**源码定位**：[`app/lib/provider/network/scan_facade.dart#L12-L35`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/scan_facade.dart#L12-L35)（`StartSmartScan`）；[`packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L23-L53`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/discovery/discovery.dart#L23-L53)（`DiscoveryService`）；[`packages/core/src/discovery/mod.rs#L553-L608`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/discovery/mod.rs#L553-L608)（`start`）
 
-### 选型边界
-- **优先选择 LocalSend 的场景**：需要在 Windows、Linux、Android 与 macOS/iOS 之间高频互传大文件或目录，且设备处于同一局域网（或互通的内网子网），希望获得接近原生 AirDrop 的零配置图形体验，同时保留 CLI 自动化能力。
-- **不适合 LocalSend 的场景**：
-  - 设备处于严格隔离的公共 Wi-Fi（开启了路由器 AP 隔离且无法关闭）或跨公网远程传输——此时 `schollz/croc` 等支持公网中继的工具更合适。
-  - 完全无同一局域网连接但支持近场蓝牙/Wi-Fi Direct 的苹果设备间传输——原生 AirDrop 无需接入同一路由器。
-  - 无法安装任何客户端的受限环境——虽可使用 LocalSend 内置的浏览器 Web 分享模式，但仍需至少一方运行 LocalSend 作为服务端。
+### Step 3：Rust HTTP 服务端与两阶段接收协商
 
-## 6. 项目健康度
+服务端启动由 [`app/lib/provider/network/server/server_provider.dart#L115-L180`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/server/server_provider.dart#L115-L180) 同步配置与自定义 Web 页面后，通过 [`packages/localsend_isolates/lib/src/task/server/http_server.dart#L9-L54`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/server/http_server.dart#L9-L54) 拉起 Rust HTTP 服务并订阅事件流。当外部设备请求发送文件时，[`packages/core/src/http/server/v2.rs#L242-L397`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L242-L397) 中的 `prepare_upload` 依次完成 PIN 校验、NFD/NFC 文件名规范化、mTLS 指纹核验与单会话槽位抢占，随后挂起等待 Flutter UI 传回用户接受/拒绝的决策。
 
-从源码结构与外部元数据综合评估，该项目处于**高活跃度、工程化成熟**的健康状态：
+**源码定位**：[`app/lib/provider/network/server/server_provider.dart#L115-L180`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/server/server_provider.dart#L115-L180)（`startServer`）；[`packages/localsend_isolates/lib/src/task/server/http_server.dart#L9-L54`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/server/http_server.dart#L9-L54)（`HttpServerService`）；[`packages/core/src/http/server/v2.rs#L242-L397`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L242-L397)（`prepare_upload`）
 
-- **社区与迭代活力**：仓库拥有 104,614 Stars 与 6,102 Forks（创建于 2022-12-16），近期版本（v1.19.1）持续围绕 Android TV 适配、性能优化与安全加固（如收藏设备指纹校验、JSON 请求体大小限制防内存耗尽）高频迭代。
-- **工程与构建质量**：核心库 `packages/core` 按功能拆分 Feature（[`packages/core/Cargo.toml#L55-L63`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/Cargo.toml#L55-L63)），模块边界清晰，且在根工作区配置 `Cargo.toml` 中针对开发态优化做了细致处理；源码内嵌大量详尽的边界条件注释（如并发扫描防死锁、Socket 静默失效说明）。
-- **测试与发布体系**：CLI 与核心库均配有单元测试（如 [`cli/src/main.rs#L72-L169`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/cli/src/main.rs#L72-L169) 覆盖了参数互斥与边界校验），`.github/workflows/` 覆盖了 Windows、Linux（AppImage/DEB/RPM/TAR）、Android 等多平台自动化构建与发布。
+### Step 4：跨 FFI 流式上传与接收端并发控制
+
+发送文件时，[`packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L10-L86`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L10-L86) 复用了指纹固定的 `RsHttpClient`，通过 `createStream()` 在 Dart 与 Rust 之间建立异步字节流通道并监听 `RsUploadEvent` 进度与异常；若任一端取消或中断，都会联动取消令牌与流关闭。接收端则通过 [`packages/core/src/http/server/connection_limit.rs#L47-L71`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/connection_limit.rs#L47-L71) 在连接接入层控制总并发与单 IP 连接上限。
+
+**源码定位**：[`packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L10-L86`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/localsend_isolates/lib/src/task/upload/http_upload.dart#L10-L86)（`HttpUploadService`）；[`packages/core/src/http/server/connection_limit.rs#L47-L71`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/connection_limit.rs#L47-L71)（`try_acquire`）
+
+## 8. 3 个值得借鉴的工程亮点
+
+### 亮点 1：TLS 握手期证书指纹固定与自定义拒绝原因透传
+
+针对局域网设备无域名、使用自签名证书的场景，[`packages/core/src/http/client/server_cert_verifier.rs#L55-L115`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/server_cert_verifier.rs#L55-L115) 实现了自定义的 `PinnedServerCertVerifier`：在 TLS 握手回调 `verify_server_cert` 中直接校验证书签名、有效期并比对 DER 字节的 SHA-256 指纹，一旦不匹配立即终止握手，确保任何请求元数据与文件字节都不会写入不可信对端；同时用自定义 `RejectedCert` 包装错误原因，避免被 `rustls` 默认折叠为模糊的 `ApplicationVerificationFailure`。在服务端侧，[`packages/core/src/http/server/v2.rs#L273-L286`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L273-L286) 也在 `prepare_upload` 中核对 mTLS 客户端证书指纹与请求体声明是否一致，防止局域网内设备伪造身份。
+
+**源码定位**：[`packages/core/src/http/client/server_cert_verifier.rs#L55-L115`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/client/server_cert_verifier.rs#L55-L115)（`PinnedServerCertVerifier`）；[`packages/core/src/http/server/v2.rs#L273-L286`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L273-L286)（`sender_fingerprint`）
+
+### 亮点 2：RAII 并发连接限流与非阻塞注册事件通道
+
+为了保护跨平台宿主进程的有限文件描述符并防止局域网扫描风暴拖垮服务端，[`packages/core/src/http/server/connection_limit.rs#L9-L99`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/connection_limit.rs#L9-L99) 设计了 RAII 风格的 `ConnectionLimiter` 与 `ConnectionPermit`，将总并发连接限制在 64、单 IP 限制在 8，并对 `loopback` 地址豁免单 IP 计数以方便本地测试与工具并发连接。同时，在大量设备响应组播或子网扫描的 `POST /api/localsend/v2/register` 处理中，[`packages/core/src/http/server/v2.rs#L185-L200`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L185-L200) 刻意使用非阻塞的 `try_send` 向应用层投递事件，宁可丢弃可由下次宣告恢复的注册事件，也绝不因等待慢消费者而阻塞 HTTP 处理协程。
+
+**源码定位**：[`packages/core/src/http/server/connection_limit.rs#L9-L99`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/connection_limit.rs#L9-L99)（`ConnectionLimiter`）；[`packages/core/src/http/server/v2.rs#L185-L200`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L185-L200)（`try_send`）
+
+### 亮点 3：O\(1\) 状态通知判等优化与异步取消守卫
+
+在高频文件传输状态更新下，[`app/lib/provider/network/server/server_provider.dart#L85-L99`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/server/server_provider.dart#L85-L99) 显式覆写了 `updateShouldNotify` 为引用判等 `!identical(prev, next)`，并在 `describeState` 中折叠超过 10 个文件的文件映射表，避免 `dart_mappable` 默认深比较和调试序列化在每次进度回调时退化为 `O(n)` 遍历。在 Rust 侧，[`packages/core/src/http/server/v2.rs#L307-L337`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L307-L337) 配合 `PendingSessionGuard` 与 `tokio::select!`，在等待接收方人工确认期间同时监听发送方断连或取消信号，一旦中断立即自动释放单会话互斥槽位并通知应用层中止。
+
+**源码定位**：[`app/lib/provider/network/server/server_provider.dart#L85-L99`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/app/lib/provider/network/server/server_provider.dart#L85-L99)（`updateShouldNotify`）；[`packages/core/src/http/server/v2.rs#L307-L337`](https://github.com/localsend/localsend/blob/c9c3e3fc01fbf96a835838b067a30f51787344bc/packages/core/src/http/server/v2.rs#L307-L337)（`PendingSessionGuard`）

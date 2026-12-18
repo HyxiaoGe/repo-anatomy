@@ -85,19 +85,45 @@ const SAMPLE_DUAL_LAYER_MD = [
   "**源码定位**：[`server/control.go#L30-L55`](https://github.com/org/demo/blob/0123456789abcdef0123456789abcdef01234567/server/control.go#L30-L55)（`lockCurrentRun`）",
 ].join("\n");
 
+const SAMPLE_LEGACY_SINGLE_LAYER_MD = [
+  "# org/legacy 源码导读",
+  "",
+  "> 传统单层导读格式示例",
+  "",
+  "## 1. 一句话定位与走红背景",
+  "",
+  "用于测试旧版单层导读向后兼容渲染。",
+  "",
+  "## 2. 核心架构图",
+  "",
+  "核心入口见 [`src/main.go#L1-L15`](https://github.com/org/legacy/blob/0123456789abcdef0123456789abcdef01234567/src/main.go#L1-L15)。",
+  "",
+  "## 3. 源码阅读路线",
+  "",
+  "### Step 1：主流程入口",
+  "",
+  "**源码定位**：[`src/main.go#L1-L15`](https://github.com/org/legacy/blob/0123456789abcdef0123456789abcdef01234567/src/main.go#L1-L15)（`main`）",
+].join("\n");
+
 describe("site renderSafeMarkdown dual-layer & legacy support", () => {
-  it("keeps legacy single-layer published reports intact with dualLayer undefined", async () => {
-    const legacyPath = resolve(
+  it("keeps legacy single-layer reports intact with dualLayer undefined", async () => {
+    const rendered = await renderSafeMarkdown(SAMPLE_LEGACY_SINGLE_LAYER_MD);
+
+    assert.equal(rendered.dualLayer, undefined);
+    assert.equal(rendered.citations, 2);
+    assert.equal(rendered.toc.length, 4);
+    assert.ok(rendered.toc.every((t) => t.layer === undefined));
+  });
+
+  it("parses published dual-layer report in content/repos/fatedier__frp cleanly", async () => {
+    const frpPath = resolve(
       import.meta.dirname,
       "../../../content/repos/fatedier__frp/report.md",
     );
-    const legacyMd = readFileSync(legacyPath, "utf8");
-    const rendered = await renderSafeMarkdown(legacyMd);
-
-    assert.equal(rendered.dualLayer, undefined);
-    assert.ok(rendered.citations > 10);
-    assert.ok(rendered.toc.length >= 6);
-    assert.ok(rendered.toc.every((t) => t.layer === undefined));
+    const rendered = await renderSafeMarkdown(readFileSync(frpPath, "utf8"));
+    assert.ok(rendered.dualLayer);
+    assert.ok(rendered.dualLayer.tourStepCount >= 4);
+    assert.equal(rendered.dualLayer.gemCount, 3);
   });
 
   it("splits dual-layer reports, folds verdict evidence into <details>, and wires cross-layer jump links", async () => {

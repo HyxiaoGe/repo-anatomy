@@ -1,24 +1,22 @@
 {
-  "oneLiner": "基于标准 Python 类型注解、Starlette 与 Pydantic v2 的高性能异步 Web API 框架，支持自动数据校验、依赖注入与 OpenAPI 文档生成。",
+  "oneLiner": "基于标准 Python 类型提示与 Starlette/Pydantic 构建的高性能异步 Web API 框架，自动完成数据校验、依赖注入与 OpenAPI 文档生成。",
+  "bestFor": "需要快速构建高性能、强类型校验且自带交互式 OpenAPI 文档的 Python REST、SSE 或 WebSocket 后端服务与 AI 推理服务的团队。",
   "primaryLanguage": "Python",
   "domains": [
     "web-framework"
   ],
-  "difficulty": "intermediate",
+  "difficulty": "beginner",
   "coreEntrypoints": [
     "fastapi/__init__.py",
+    "fastapi/applications.py",
+    "fastapi/routing.py",
     "fastapi/dependencies/utils.py",
-    "fastapi/dependencies/models.py",
-    "fastapi/openapi/utils.py",
-    "fastapi/_compat/v2.py",
-    "fastapi/params.py",
-    "fastapi/concurrency.py",
-    "fastapi/telemetry/_asgi.py"
+    "fastapi/openapi/utils.py"
   ],
   "competitors": [
-    "encode/starlette",
     "pallets/flask",
     "django/django",
+    "encode/starlette",
     "litestar-org/litestar"
   ],
   "lang": "zh-CN",
@@ -29,7 +27,7 @@
   "commitSha": "be154114d8e42cb8700f6da5e674581ee45acca0",
   "generatedAt": "2026-12-18",
   "model": "google/gemini-4-hydrogen",
-  "promptVersion": "0.7.1",
-  "costUsd": 0.1646,
+  "promptVersion": "1.0.0",
+  "costUsd": 0.1996,
   "hasMermaid": true
 }
