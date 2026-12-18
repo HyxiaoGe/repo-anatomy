@@ -1,0 +1,29 @@
+{
+  "oneLiner": "阿里巴巴开源的 Java 线上诊断工具，基于 Instrumentation 与字节码增强实现无侵入、不停机的生产环境排查。",
+  "primaryLanguage": "Java",
+  "domains": [
+    "devtools"
+  ],
+  "difficulty": "advanced",
+  "coreEntrypoints": [
+    "boot/src/main/java/com/taobao/arthas/boot/Bootstrap.java",
+    "agent/src/main/java/com/taobao/arthas/agent334/AgentBootstrap.java",
+    "spy/src/main/java/java/arthas/SpyAPI.java",
+    "core/src/main/java/com/taobao/arthas/core/server/ArthasBootstrap.java"
+  ],
+  "competitors": [
+    "alibaba/jvm-sandbox",
+    "async-profiler/async-profiler"
+  ],
+  "lang": "zh-CN",
+  "slug": "alibaba__arthas",
+  "ownerRepo": "alibaba/arthas",
+  "repoId": 146633589,
+  "repoUrl": "https://github.com/alibaba/arthas",
+  "commitSha": "30701d184c9f1b96eca019ec0fe8bec0b59691a5",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1672,
+  "hasMermaid": true
+}
