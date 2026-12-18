@@ -1,0 +1,33 @@
+{
+  "oneLiner": "基于 Pydantic AI 与持久化 Python REPL、通过原生 CDP 驱动云端隐身或本地浏览器的开源 AI Agent 基础设施。",
+  "primaryLanguage": "Python",
+  "domains": [
+    "llm-agent"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "browser_use/__init__.py",
+    "browser_use/agent/service.py",
+    "browser_use/agent/loop.py",
+    "browser_use/repl/session.py",
+    "browser_use/repl/worker.py",
+    "browser_use/browser/browser.py",
+    "browser_use/mcp/cli_mcp.py"
+  ],
+  "competitors": [
+    "microsoft/playwright",
+    "browserbase/stagehand",
+    "skyvern-ai/skyvern"
+  ],
+  "lang": "zh-CN",
+  "slug": "browser-use__browser-use",
+  "ownerRepo": "browser-use/browser-use",
+  "repoId": 881458615,
+  "repoUrl": "https://github.com/browser-use/browser-use",
+  "commitSha": "68dd14f0b5203a086dac0f50acee6b3322e4bd7f",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.2819,
+  "hasMermaid": true
+}
