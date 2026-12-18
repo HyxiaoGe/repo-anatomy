@@ -1,0 +1,10 @@
+// Cloudflare Workers static-assets deployment of the Astro site (packages/site).
+// Workers Builds runs `pnpm site:build`, then `npx wrangler deploy` uploads packages/site/dist.
+// "name" must match the Worker name in the Cloudflare dashboard.
+{
+  "name": "repo-anatomy",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./packages/site/dist"
+  }
+}
