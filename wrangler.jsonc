@@ -5,6 +5,8 @@
   "name": "repo-anatomy",
   "compatibility_date": "2026-12-01",
   "assets": {
-    "directory": "./packages/site/dist"
+    "directory": "./packages/site/dist",
+    // Serve the site's 404.html (packages/site/src/pages/404.astro) for unknown paths.
+    "not_found_handling": "404-page"
   }
 }

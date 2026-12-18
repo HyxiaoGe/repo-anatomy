@@ -2,12 +2,14 @@
 import { DIFFICULTY_LABELS, DOMAIN_LABELS, DOMAIN_TAGS } from "@repo-anatomy/schema";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { loadAllRepos } from "../lib/content";
+import { languageColor } from "../lib/languages";
 
 const repos = await loadAllRepos();
 const languages = [...new Set(repos.map((r) => r.meta.primaryLanguage))].sort();
 // Domain filter: only tags that published reports use, in the fixed DOMAIN_TAGS order.
 const usedDomains = new Set(repos.flatMap((r) => r.meta.domains));
 const domains = DOMAIN_TAGS.filter((tag) => usedDomains.has(tag.id));
+const totalCitations = repos.reduce((sum, r) => sum + r.citations, 0);
 const splitRepo = (ownerRepo: string) => {
   const [owner, name] = ownerRepo.split("/");
   return { owner, name };
@@ -16,25 +18,35 @@ const splitRepo = (ownerRepo: string) => {
 
 <BaseLayout title="repo-anatomy — 热门开源项目源码导读">
   <section class="hero">
-    <h1>热门开源项目源码导读</h1>
-    <p>
-      不靠翻译 README 凑数——每篇导读均由受代码约束的分析引擎精读真实源码生成，附带架构图、源码阅读路线、3
-      个工程亮点及可点击核对的 commit 源码链接。
+    <p class="eyebrow"><span class="prompt">$</span>anatomy analyze <span class="flag">owner/repo</span></p>
+    <h1>热门开源项目<br /><span class="grad">源码导读</span></h1>
+    <p class="lead">
+      不翻译 README，直接读源码。每篇导读都由受代码约束的分析引擎写成，包括架构图、源码阅读路线和 3 个工程亮点；文中的源码引用都指向分析时固定的 commit，可以点开核对。
     </p>
+    <div class="stats">
+      <div class="stat"><b>{repos.length}</b><span>篇导读</span></div>
+      <div class="stat"><b>{totalCitations}</b><span>处源码引用</span></div>
+      <div class="stat"><b>{languages.length}</b><span>种编程语言</span></div>
+    </div>
   </section>
 
   <section class="controls" aria-label="筛选与搜索">
-    <input
-      id="search-input"
-      class="search-input"
-      type="search"
-      placeholder="搜索项目名或报告全文..."
-      autocomplete="off"
-    />
+    <label class="search-box">
+      <span class="prompt" aria-hidden="true">&gt;</span>
+      <input
+        id="search-input"
+        class="search-input"
+        type="search"
+        placeholder="搜索项目、源码符号或概念，例如 ChunkList、内网穿透"
+        autocomplete="off"
+        aria-label="搜索导读"
+      />
+      <kbd title="按 / 键聚焦搜索框">/</kbd>
+    </label>
 
     {languages.length > 0 && (
       <div class="filter-row" data-filter-group="lang">
-        <span class="filter-label">语言</span>
+        <span class="filter-label">lang:</span>
         <button type="button" class="filter-btn active" data-value="">全部</button>
         {languages.map((lang) => (
           <button type="button" class="filter-btn" data-value={lang}>{lang}</button>
@@ -44,7 +56,7 @@ const splitRepo = (ownerRepo: string) => {
 
     {domains.length > 0 && (
       <div class="filter-row" data-filter-group="domain">
-        <span class="filter-label">领域</span>
+        <span class="filter-label">domain:</span>
         <button type="button" class="filter-btn active" data-value="">全部</button>
         {domains.map((tag) => (
           <button type="button" class="filter-btn" data-value={tag.id}>{tag.label}</button>
@@ -54,10 +66,10 @@ const splitRepo = (ownerRepo: string) => {
   </section>
 
   {repos.length === 0 ? (
-    <p>暂无已发布的导读报告。请先运行 <code>pnpm anatomy analyze</code> 并通过 publisher 发布。</p>
+    <p class="empty">暂无已发布的导读报告。请先运行 <code>pnpm anatomy analyze</code> 并通过 publisher 发布。</p>
   ) : (
     <section id="repo-grid" class="repo-grid">
-      {repos.map(({ meta }) => (
+      {repos.map(({ meta, citations, readingMinutes }) => (
         <article
           class="repo-card"
           data-href={`/repos/${meta.slug}/`}
@@ -65,20 +77,23 @@ const splitRepo = (ownerRepo: string) => {
           data-domains={meta.domains.join(",")}
           data-search={`${meta.ownerRepo} ${meta.oneLiner} ${meta.primaryLanguage} ${meta.domains.map((d) => DOMAIN_LABELS[d]).join(" ")}`.toLowerCase()}
         >
+          <div class="card-top">
+            <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
+            <span class={`diff diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+          </div>
           <h2 class="repo-card-title">
             <a href={`/repos/${meta.slug}/`}>
               <span class="title-owner">{splitRepo(meta.ownerRepo).owner}/</span>{splitRepo(meta.ownerRepo).name}
             </a>
           </h2>
           <p class="repo-card-desc">{meta.oneLiner}</p>
-          <div class="repo-card-meta">
-            <span class="pill pill-lang">{meta.primaryLanguage}</span>
-            <span class={`pill pill-diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
-            {meta.domains.map((d) => <span class="pill">{DOMAIN_LABELS[d]}</span>)}
+          <div class="tags">
+            {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
           </div>
           <div class="repo-card-foot">
-            <span>分析于 {meta.generatedAt}</span>
-            <span>commit {meta.commitSha.slice(0, 7)}</span>
+            <span class="refs">↗ {citations} 处引用</span>
+            <span>约 {readingMinutes} 分钟</span>
+            <span>@{meta.commitSha.slice(0, 7)}</span>
           </div>
         </article>
       ))}
@@ -156,6 +171,15 @@ const splitRepo = (ownerRepo: string) => {
       state.query = searchInput.value;
       applyFilters();
       void runFullTextSearch(state.query);
+    });
+
+    // "/" focuses the search box, as on GitHub; ignored while typing in a field.
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
+      event.preventDefault();
+      searchInput?.focus();
     });
   </script>
 </BaseLayout>

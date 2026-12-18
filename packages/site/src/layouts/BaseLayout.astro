@@ -6,7 +6,8 @@ interface Props {
   description?: string;
 }
 
-const { title, description = "热门开源项目源码导读 — 引用可核对的深度源码解剖图鉴" } = Astro.props;
+const { title, description = "热门开源项目源码导读：读真实源码写成，每条源码引用都能点开核对" } = Astro.props;
+const REPO_URL = "https://github.com/HyxiaoGe/repo-anatomy";
 ---
 
 <!doctype html>
@@ -14,21 +15,23 @@ const { title, description = "热门开源项目源码导读 — 引用可核对
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#07090f" />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="alternate" type="application/rss+xml" title="repo-anatomy RSS" href="/rss.xml" />
   </head>
   <body>
     <header class="site-header">
       <div class="container header-inner">
-        <a href="/" class="brand">
-          <span class="brand-name">repo-anatomy</span>
+        <a href="/" class="brand" aria-label="repo-anatomy 首页">
+          <span class="brand-name"><span class="brand-prompt">~/</span>repo-anatomy<span class="cursor" aria-hidden="true"></span></span>
           <span class="brand-sub">热门开源项目源码导读</span>
         </a>
-        <nav class="header-nav">
-          <a href="/">全部导读</a>
+        <nav class="header-nav" aria-label="站点导航">
+          <a href="/">导读</a>
           <a href="/rss.xml">RSS</a>
-          <a href="/llms.txt">llms.txt</a>
+          <a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
         </nav>
       </div>
     </header>
@@ -37,8 +40,13 @@ const { title, description = "热门开源项目源码导读 — 引用可核对
     </main>
     <footer class="site-footer">
       <div class="container footer-inner">
-        <span>repo-anatomy · 热门开源项目源码导读</span>
-        <span>每条源码引用均可追溯至对应 commit</span>
+        <span class="mono">// 每条源码引用都指向分析时固定的 commit</span>
+        <nav aria-label="页脚链接">
+          <a href={REPO_URL} target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="/rss.xml">RSS</a>
+          <a href="/llms.txt">llms.txt</a>
+        </nav>
+        <span>代码 MIT · 报告内容 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hans" target="_blank" rel="noopener noreferrer">CC BY 4.0</a></span>
       </div>
     </footer>
   </body>

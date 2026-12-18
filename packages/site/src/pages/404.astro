@@ -1,0 +1,27 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+---
+
+<BaseLayout title="404 — repo-anatomy">
+  <section class="notfound">
+    <div class="term">
+      <div class="term-bar"><i></i><i></i><i></i><span>zsh</span></div>
+      <pre><span class="prompt">$</span> open <span id="missing-path">这个页面</span>
+<span class="err">error: 找不到这个页面（404），它可能已被移动或从未存在。</span>
+<span class="prompt">$</span> cd ~/repos   <span class="dim"># 回到全部导读</span></pre>
+    </div>
+    <a class="btn" href="/">← 返回全部导读</a>
+  </section>
+
+  <script>
+    // Show the requested path; textContent keeps it inert.
+    const el = document.getElementById("missing-path");
+    if (el) {
+      try {
+        el.textContent = decodeURIComponent(window.location.pathname);
+      } catch {
+        el.textContent = window.location.pathname; // malformed %-escapes
+      }
+    }
+  </script>
+</BaseLayout>

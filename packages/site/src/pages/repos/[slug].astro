@@ -2,6 +2,7 @@
 import { DIFFICULTY_LABELS, DOMAIN_LABELS } from "@repo-anatomy/schema";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { loadAllRepos, type LoadedRepoEntry } from "../../lib/content";
+import { languageColor } from "../../lib/languages";
 
 export async function getStaticPaths() {
   const repos = await loadAllRepos();
@@ -16,46 +17,130 @@ interface Props {
 }
 
 const { entry } = Astro.props;
-const { meta, html } = entry;
+const { meta, html, toc, citations, readingMinutes } = entry;
 const [owner, name] = meta.ownerRepo.split("/");
+const sha7 = meta.commitSha.slice(0, 7);
+// Entry paths and competitors were validated during analysis; encode path segments anyway.
+const blobUrl = (path: string) =>
+  `${meta.repoUrl}/blob/${meta.commitSha}/${path.split("/").map(encodeURIComponent).join("/")}`;
 ---
 
 <BaseLayout title={`${meta.ownerRepo} 源码导读 — repo-anatomy`} description={meta.oneLiner}>
-  <div class="article-wrap">
-    <a href="/" class="back-link">← 返回全部导读</a>
+  <div class="progress" aria-hidden="true"><span></span></div>
+  <div class="report-layout">
+    <article class="report" data-pagefind-body>
+      <nav class="crumbs" aria-label="位置" data-pagefind-ignore>
+        <a href="/">~/repos</a><span class="sep">/</span>{owner}<span class="sep">/</span>{name}
+      </nav>
 
-    <article class="prose" data-pagefind-body>
       <!-- The header comes from meta.json; the report body (html) starts at its first section. -->
-      <header class="article-header">
-        <h1><span class="title-owner">{owner}/</span>{name}</h1>
-        <blockquote><p>{meta.oneLiner}</p></blockquote>
-        <div class="meta-banner-row">
-          <span class="pill pill-lang">{meta.primaryLanguage}</span>
-          <span class={`pill pill-diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
-          {meta.domains.map((d) => <span class="pill">{DOMAIN_LABELS[d]}</span>)}
-          <a href={meta.repoUrl} class="repo-link" target="_blank" rel="noopener noreferrer">
-            GitHub 仓库 ↗
-          </a>
-        </div>
-        <dl class="article-facts">
-          <div>
-            <dt>核心入口</dt>
-            <dd>{meta.coreEntrypoints.map((path) => <code>{path}</code>)}</dd>
+      <header class="report-header">
+        <h1><span class="title-owner">{owner}/</span><span class="grad">{name}</span></h1>
+        <p class="report-lead">{meta.oneLiner}</p>
+        <div class="report-tags">
+          <span class="lang"><i style={`--c:${languageColor(meta.primaryLanguage)}`}></i>{meta.primaryLanguage}</span>
+          <span class={`diff diff-${meta.difficulty}`}>{DIFFICULTY_LABELS[meta.difficulty]}</span>
+          <div class="tags">
+            {meta.domains.map((d) => <span class="tag">{DOMAIN_LABELS[d]}</span>)}
           </div>
-          {meta.competitors.length > 0 && (
+          <a href={meta.repoUrl} class="repo-link" target="_blank" rel="noopener noreferrer">GitHub ↗</a>
+        </div>
+
+        <div class="term">
+          <div class="term-bar"><i></i><i></i><i></i><span>anatomy info {meta.ownerRepo}</span></div>
+          <dl class="term-body">
             <div>
-              <dt>同类竞品</dt>
-              <dd>{meta.competitors.map((repo) => <code>{repo}</code>)}</dd>
+              <dt>commit</dt>
+              <dd>
+                <a href={`${meta.repoUrl}/tree/${meta.commitSha}`} target="_blank" rel="noopener noreferrer"><code>{sha7}</code></a>
+                <span class="dim">分析于 {meta.generatedAt}</span>
+              </dd>
             </div>
-          )}
-        </dl>
-        <p class="meta-provenance">
-          由 {meta.model} 基于 commit {meta.commitSha.slice(0, 7)} 生成于 {meta.generatedAt}
-        </p>
+            <div>
+              <dt>entry</dt>
+              <dd>
+                {meta.coreEntrypoints.map((path) => (
+                  <a href={blobUrl(path)} target="_blank" rel="noopener noreferrer"><code>{path}</code></a>
+                ))}
+              </dd>
+            </div>
+            {meta.competitors.length > 0 && (
+              <div>
+                <dt>similar</dt>
+                <dd>
+                  {meta.competitors.map((repo) => (
+                    <a href={`https://github.com/${repo}`} target="_blank" rel="noopener noreferrer"><code>{repo}</code></a>
+                  ))}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>model</dt>
+              <dd><code>{meta.model}</code><span class="dim">prompt {meta.promptVersion}</span></dd>
+            </div>
+            <div>
+              <dt>stats</dt>
+              <dd>
+                <span>{citations} 处源码引用</span><span class="dim">·</span><span>约 {readingMinutes} 分钟读完</span>
+              </dd>
+            </div>
+          </dl>
+        </div>
+
+        <details class="toc-mobile" data-pagefind-ignore>
+          <summary>// 目录</summary>
+          <ol>
+            {toc.filter((t) => t.depth === 2).map((t) => <li><a href={`#${t.id}`}>{t.text}</a></li>)}
+          </ol>
+        </details>
       </header>
-      <Fragment set:html={html} />
+
+      <div class="prose"><Fragment set:html={html} /></div>
     </article>
+
+    <aside class="toc" aria-label="大纲">
+      <p class="toc-title">// 大纲</p>
+      <ol>
+        {toc.map((t) => (
+          <li class={t.depth === 2 ? "toc-h2" : "toc-h3"}>
+            <a href={`#${t.id}`} data-toc-id={t.id}>
+              {t.label && <span class="num">{t.label}</span>}
+              <span>{t.text}</span>
+            </a>
+          </li>
+        ))}
+      </ol>
+    </aside>
   </div>
+
+  <script>
+    // Reading progress bar and the outline's "current section" highlight.
+    const bar = document.querySelector<HTMLElement>(".progress span");
+    const updateProgress = () => {
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      const ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+      if (bar) bar.style.transform = `scaleX(${ratio})`;
+    };
+    window.addEventListener("scroll", updateProgress, { passive: true });
+    window.addEventListener("resize", updateProgress);
+    updateProgress();
+
+    const links = new Map<string, HTMLElement>();
+    document.querySelectorAll<HTMLElement>(".toc a[data-toc-id]").forEach((a) => links.set(a.dataset.tocId ?? "", a));
+    const headings = Array.from(document.querySelectorAll<HTMLElement>(".prose h2[id], .prose h3[id]"));
+    const setActive = () => {
+      const offset = 120;
+      let current: HTMLElement | undefined;
+      for (const h of headings) {
+        if (h.getBoundingClientRect().top - offset <= 0) current = h;
+        else break;
+      }
+      links.forEach((a) => a.classList.remove("active"));
+      if (current) links.get(current.id)?.classList.add("active");
+    };
+    window.addEventListener("scroll", setActive, { passive: true });
+    setActive();
+  </script>
 
   {meta.hasMermaid && (
     <script>
@@ -68,7 +153,25 @@ const [owner, name] = meta.ownerRepo.split("/");
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: "strict",
-        theme: "neutral",
+        theme: "base",
+        themeVariables: {
+          darkMode: true,
+          background: "#0a0e15",
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+          fontSize: "14px",
+          primaryColor: "#111a28",
+          primaryTextColor: "#e6edf3",
+          primaryBorderColor: "#22d3ee",
+          secondaryColor: "#161f2e",
+          tertiaryColor: "#0f1622",
+          lineColor: "#64748b",
+          textColor: "#c4cfdb",
+          nodeTextColor: "#e6edf3",
+          clusterBkg: "#0d1420",
+          clusterBorder: "#3b4a63",
+          titleColor: "#a78bfa",
+          edgeLabelBackground: "#0a0e15",
+        },
       });
 
       const boxes: HTMLElement[] = [];
@@ -104,10 +207,12 @@ const [owner, name] = meta.ownerRepo.split("/");
         if (!scroller || !svg) return;
         const natural = naturalSize(svg);
         if (!natural.width) return;
-        const wide = scroller.clientWidth / natural.width < MIN_FIT_SCALE;
+        const style = getComputedStyle(scroller);
+        const available = scroller.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const wide = available / natural.width < MIN_FIT_SCALE;
         box.classList.toggle("is-wide", wide);
         // Zooming only helps when the diagram is not already shown in full at its natural size.
-        box.classList.toggle("is-zoomable", natural.width > scroller.clientWidth);
+        box.classList.toggle("is-zoomable", natural.width > available);
         svg.style.width = wide ? `${natural.width}px` : "100%";
         svg.style.maxWidth = wide ? "none" : `${natural.width}px`;
         svg.style.height = "auto";
@@ -121,7 +226,7 @@ const [owner, name] = meta.ownerRepo.split("/");
       const closeButton = document.createElement("button");
       closeButton.type = "button";
       closeButton.className = "mermaid-dialog-close";
-      closeButton.textContent = "关闭";
+      closeButton.textContent = "关闭 Esc";
       const stage = document.createElement("div");
       stage.className = "mermaid-dialog-stage";
       dialog.append(closeButton, stage);
@@ -160,22 +265,26 @@ const [owner, name] = meta.ownerRepo.split("/");
       });
 
       void mermaid.run({ querySelector: ".mermaid", suppressErrors: true }).then(() => {
-        for (const box of boxes) {
-          if (!box.querySelector(".mermaid-scroll svg")) continue; // failed to render: leave as is
+        boxes.forEach((box, idx) => {
+          if (!box.querySelector(".mermaid-scroll svg")) return; // failed to render: leave as is
           const toolbar = document.createElement("div");
           toolbar.className = "mermaid-toolbar";
+          for (let i = 0; i < 3; i++) toolbar.appendChild(document.createElement("i"));
+          const nameEl = document.createElement("span");
+          nameEl.className = "mermaid-name";
+          nameEl.textContent = `diagram-${idx + 1}.mmd`;
           const hint = document.createElement("span");
           hint.className = "mermaid-hint";
-          hint.textContent = "图较宽，可左右滑动查看";
+          hint.textContent = "· 图较宽，可左右滑动";
           const zoomButton = document.createElement("button");
           zoomButton.type = "button";
           zoomButton.className = "mermaid-zoom";
           zoomButton.textContent = "放大查看";
           zoomButton.addEventListener("click", () => openZoom(box));
-          toolbar.append(hint, zoomButton);
+          toolbar.append(nameEl, hint, zoomButton);
           box.prepend(toolbar);
           fit(box);
-        }
+        });
       });
 
       let resizeTimer: number | undefined;
