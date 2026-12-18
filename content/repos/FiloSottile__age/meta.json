@@ -1,0 +1,34 @@
+{
+  "oneLiner": "一个简单、现代且安全的文件加密工具、规范与 Go 语言库，主打显式小巧密钥、后量子混合加密、零配置选项与 UNIX 管道组合能力。",
+  "primaryLanguage": "Go",
+  "domains": [
+    "security"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "age.go",
+    "primitives.go",
+    "pq.go",
+    "x25519.go",
+    "scrypt.go",
+    "internal/format/format.go",
+    "internal/stream/stream.go",
+    "plugin/client.go",
+    "cmd/age/age.go"
+  ],
+  "competitors": [
+    "str4d/rage",
+    "FiloSottile/typage"
+  ],
+  "lang": "zh-CN",
+  "slug": "FiloSottile__age",
+  "ownerRepo": "FiloSottile/age",
+  "repoId": 187403699,
+  "repoUrl": "https://github.com/FiloSottile/age",
+  "commitSha": "27282b6f4feedd127d810e21e119d1ca61fcbadb",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.167,
+  "hasMermaid": true
+}
