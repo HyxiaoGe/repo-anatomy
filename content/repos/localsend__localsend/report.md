@@ -2,7 +2,7 @@
 
 > 开源跨平台局域网文件与消息传输工具（AirDrop 替代品），采用 Rust 核心协议引擎与 Flutter 多端 UI 混合架构，支持基于 HTTPS 与 TLS 证书指纹固定的安全点对点传输。
 
-- **主语言**：Rust
+- **主语言**：Dart
 - **领域**：网络与协议 / 桌面与移动应用
 - **阅读难度**：进阶
 - **核心入口**：`packages/core/src/lib.rs`, `packages/core/src/http/server/mod.rs`, `packages/core/src/http/client/mod.rs`, `packages/core/src/discovery/mod.rs`, `packages/localsend_isolates/lib/isolate.dart`, `app/lib/main.dart`, `cli/src/main.rs`
