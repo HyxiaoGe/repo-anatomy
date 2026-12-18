@@ -1103,6 +1103,64 @@ describe("cold-start fact-check follow-ups", () => {
     expect(badVerdictMsg).toContain("至少需要 2 条基于真实源码实现");
     expect(badVerdictMsg).toContain('至多允许 1 条 basis="general"');
 
+    // 2b) Verdicts reject smuggling README / repo doc claims under basis="general", while allowing genuine general prose
+    const smuggledReadmeErr = await validateReportSubmission(
+      {
+        verdicts: {
+          strengths: fullValidPayload().verdicts.strengths,
+          limits: [
+            fullValidPayload().verdicts.limits[0],
+            {
+              text: "据本仓库 README 记载，v2 大版本重构因复杂度较高尚处于长期推进中。",
+              basis: "general",
+            },
+          ],
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(smuggledReadmeErr.map((e) => e.message).join("\n")).toContain('请改为 basis="docs"');
+
+    const smuggledDocPhraseErr = await validateReportSubmission(
+      {
+        verdicts: {
+          strengths: fullValidPayload().verdicts.strengths,
+          limits: [
+            fullValidPayload().verdicts.limits[0],
+            {
+              text: "官方文档提到目前不支持跨节点自动故障转移。",
+              basis: "general",
+            },
+          ],
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(smuggledDocPhraseErr.map((e) => e.message).join("\n")).toContain('请改为 basis="docs"');
+
+    const genuineGeneralOk = await validateReportSubmission(
+      {
+        verdicts: {
+          strengths: fullValidPayload().verdicts.strengths,
+          limits: [
+            fullValidPayload().verdicts.limits[0],
+            {
+              text: "作为专注协议层的框架，它不内置 ORM 或自动生成接口文档以外的后台管理界面。",
+              basis: "general",
+            },
+          ],
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: state.readRanges },
+    );
+    expect(genuineGeneralOk).toEqual([]);
+
     // 3) Split submission: submit verdicts referencing relatedTourStep=5 first, then submit a valid 2-step tour ->
     //    error is blamed on "verdicts" and valid state.draft.tour is NOT lost!
     const base = fullValidPayload();

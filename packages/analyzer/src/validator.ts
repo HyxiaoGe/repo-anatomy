@@ -525,6 +525,21 @@ export function isProseDocPath(relPath: string): boolean {
   return segs[0] === "docs" || segs[0] === "doc";
 }
 
+const GENERAL_VERDICT_REPO_REF_PATTERNS: RegExp[] = [
+  /\b(?:readme|changelog|contributing|roadmap)(?:\.[a-z0-9]+)?\b/i,
+  /(?:本仓库|该仓库|仓库内|官方文档|项目文档|说明文档)/,
+  /(?:文档|注释|源码|代码|配置文件?)(?:中|里|内)?\s*(?:记载|提到|提及|指出|写明|注明|声明|显示|表明|说明)/,
+  /(?:据|根据|按照?)\s*(?:本仓库|仓库|官方|项目|作者)?\s*(?:文档|说明|注释|源码|代码)/,
+];
+
+function findDocOrRepoClaimInGeneralVerdict(text: string): string | null {
+  for (const pattern of GENERAL_VERDICT_REPO_REF_PATTERNS) {
+    const match = pattern.exec(text);
+    if (match) return match[0];
+  }
+  return null;
+}
+
 function validateVerdictEntries(
   kind: "strengths" | "limits",
   entries: VerdictEntry[],
@@ -558,6 +573,13 @@ function validateVerdictEntries(
         errors.push({
           section,
           message: `${label} 标记为 basis="general"（经验判断）时不应附带 evidence；若有源码或文档依据请改为 "source" 或 "docs"`,
+        });
+      }
+      const smuggledClaim = findDocOrRepoClaimInGeneralVerdict(entry.text);
+      if (smuggledClaim) {
+        errors.push({
+          section,
+          message: `${label} 标记为 basis="general"（通用经验判断），但正文中引述了仓库文档或代码说法（"${smuggledClaim}"）；请改为 basis="docs"（或 "source"）并附上对应的行号 evidence`,
         });
       }
       continue;

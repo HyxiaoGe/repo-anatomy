@@ -986,6 +986,17 @@ kbd {
   border-bottom: 1px solid var(--border);
 }
 
+.prose th:first-child,
+.prose td:first-child {
+  white-space: nowrap;
+}
+
+.prose th:first-child code,
+.prose td:first-child code {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 .prose th {
   font-family: var(--mono);
   font-size: 0.78rem;
