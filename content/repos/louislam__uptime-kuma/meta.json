@@ -1,0 +1,33 @@
+{
+  "oneLiner": "基于 Node.js、Socket.IO 与 Vue 的自托管全能服务监控与状态页平台",
+  "primaryLanguage": "JavaScript",
+  "domains": [
+    "self-hosted",
+    "observability"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "server/server.js",
+    "server/uptime-kuma-server.ts",
+    "server/model/monitor.js",
+    "server/database.js",
+    "src/main.js"
+  ],
+  "competitors": [
+    "TwiN/gatus",
+    "upptime/upptime",
+    "statping-ng/statping-ng",
+    "netdata/netdata"
+  ],
+  "lang": "zh-CN",
+  "slug": "louislam__uptime-kuma",
+  "ownerRepo": "louislam/uptime-kuma",
+  "repoId": 382496361,
+  "repoUrl": "https://github.com/louislam/uptime-kuma",
+  "commitSha": "40e3957cdcfda5ae4e32750d8f723bfa664123d3",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1552,
+  "hasMermaid": true
+}
