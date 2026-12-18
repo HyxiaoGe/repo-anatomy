@@ -8,7 +8,7 @@ import {
   type RepoMeta,
 } from "@repo-anatomy/schema";
 import { createContentPr, type PrCreatorArgs, type PrCreatorResult } from "./git-pr.js";
-import { checkMarkdownSafety } from "./safety-check.js";
+import { checkMarkdownSafety, extractMermaidBlocks } from "./safety-check.js";
 import { scanSources, unescapeMarkdown, type SecretFinding } from "./secret-scanner.js";
 
 export interface RunDraftFile {
@@ -133,7 +133,7 @@ export function publishRunToContent(options: PublishOptions): PublishResult {
   }
 
   const slug = ownerRepoToSlug(runData.ownerRepo);
-  const hasMermaid = /```mermaid\r?\n[\s\S]*?```/.test(reportMd);
+  const hasMermaid = extractMermaidBlocks(reportMd).length > 0;
   const parsed = PublishedRepoMetaSchema.safeParse({
     ...runData.draft.meta,
     slug,

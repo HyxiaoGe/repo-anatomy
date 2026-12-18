@@ -112,4 +112,25 @@ describe("packages/publisher", () => {
       "private-key-block",
     ]);
   });
+
+  it("detects tilde-fenced Mermaid for hasMermaid and blocks Mermaid click/init directives", () => {
+    const tildeDir = makeTempDir("pub-tilde-mermaid-");
+    const contentRoot = makeTempDir("pub-content-");
+    writeSampleRun(
+      tildeDir,
+      "# demo 源码导读\n\n~~~mermaid\nflowchart TD\n  A --> B\n~~~\n",
+    );
+    const ok = publishRunToContent({ runDir: tildeDir, contentRoot });
+    expect(ok.ok).toBe(true);
+    expect(ok.meta?.hasMermaid).toBe(true);
+
+    const evilDir = makeTempDir("pub-evil-mermaid-");
+    writeSampleRun(
+      evilDir,
+      '# demo 源码导读\n\n~~~mermaid\nflowchart TD\n  A --> B\n  click A href "https://evil.example" _blank\n~~~\n',
+    );
+    const blocked = publishRunToContent({ runDir: evilDir, contentRoot: makeTempDir("pub-c2-") });
+    expect(blocked.ok).toBe(false);
+    expect(blocked.safetyIssues?.join("\n")).toContain("Unsafe Mermaid directive");
+  });
 });

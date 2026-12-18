@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { posix, relative, sep } from "node:path";
 import {
+  findUnsafeMermaidDirectives,
   isValidOwnerRepo,
   type Evidence,
   type ReportDraft,
@@ -10,6 +11,8 @@ import { JSDOM } from "jsdom";
 import {
   codeSpan,
   collectInlineCodeAndLinks,
+  extractMermaidBlocks,
+  extractMermaidNodes,
   findLinksInPlainText,
   findMarkdownSafetyIssues,
   isSafeRepoPath,
@@ -55,8 +58,8 @@ const MERMAID_TAG_LIKE = /<(?!br\s*\/?>)[A-Za-z/!]/gi;
 /** Snippets in mermaid blocks that strict-mode rendering would strip as HTML tags. */
 export function findMermaidTagLikeText(markdown: string): string[] {
   const found: string[] = [];
-  for (const block of markdown.matchAll(/```mermaid\r?\n([\s\S]*?)```/g)) {
-    for (const line of block[1].split("\n")) {
+  for (const code of extractMermaidBlocks(markdown)) {
+    for (const line of code.split("\n")) {
       for (const m of line.matchAll(MERMAID_TAG_LIKE)) {
         const index = m.index ?? 0;
         found.push(line.slice(Math.max(0, index - 20), index + 25).trim());
@@ -102,7 +105,6 @@ function findMalformedCitations(markdown: string): string[] {
   visit(parseMarkdown(markdown) as unknown as TextNode);
   return found;
 }
-const MERMAID_BLOCK_REGEX = /```mermaid\r?\n([\s\S]*?)```/g;
 
 let mermaidInitPromise: Promise<{ parse: (code: string) => Promise<unknown> }> | null = null;
 
@@ -295,8 +297,20 @@ async function validateMermaidBlocks(
   markdown: string,
   errors: ValidationErrorItem[],
 ): Promise<void> {
-  const blocks = [...markdown.matchAll(MERMAID_BLOCK_REGEX)].map((m) => m[1]);
-  if (blocks.length === 0) return;
+  const nodes = extractMermaidNodes(markdown);
+  if (nodes.length === 0) return;
+
+  for (const node of nodes) {
+    if (node.lang !== "mermaid") {
+      errors.push({
+        section,
+        message: `Mermaid 代码块语言标识必须写小写 \`mermaid\`（当前为 \`${node.lang}\`）`,
+      });
+    }
+    for (const unsafe of findUnsafeMermaidDirectives(node.code)) {
+      errors.push({ section, message: unsafe });
+    }
+  }
 
   for (const snippet of findMermaidTagLikeText(markdown)) {
     errors.push({
@@ -306,9 +320,9 @@ async function validateMermaidBlocks(
   }
 
   const mermaid = await getMermaidParser();
-  for (let i = 0; i < blocks.length; i++) {
+  for (let i = 0; i < nodes.length; i++) {
     try {
-      await mermaid.parse(blocks[i]);
+      await mermaid.parse(nodes[i].code);
     } catch (err) {
       const firstLine = errorText(err).split("\n")[0].slice(0, 140);
       errors.push({
@@ -534,7 +548,9 @@ export async function validateReportSubmission(
   }
 
   if (submission.architecture) {
-    const hasMermaid = /```mermaid\r?\n[\s\S]*?```/.test(submission.architecture.markdown);
+    const hasMermaid = extractMermaidNodes(submission.architecture.markdown).some(
+      (n) => n.lang === "mermaid",
+    );
     if (!hasMermaid) {
       errors.push({
         section: "architecture",
@@ -552,6 +568,7 @@ export async function validateReportSubmission(
       }
       validateInlineCitations(sec, step.summary, options.repoRoot, options.readRanges, errors);
       validateOutputSafety(sec, step.summary, allowedHosts, errors);
+      await validateMermaidBlocks(sec, step.summary, errors);
     }
   }
 
@@ -565,6 +582,7 @@ export async function validateReportSubmission(
       }
       validateInlineCitations(sec, gem.summary, options.repoRoot, options.readRanges, errors);
       validateOutputSafety(sec, gem.summary, allowedHosts, errors);
+      await validateMermaidBlocks(sec, gem.summary, errors);
     }
   }
 

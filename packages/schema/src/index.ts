@@ -208,3 +208,106 @@ export const PublishedRepoMetaSchema = RepoMetaSchema.extend({
 
 export type PublishedRepoMeta = z.infer<typeof PublishedRepoMetaSchema>;
 
+export interface MdastLikeNode {
+  type: string;
+  lang?: string | null;
+  value?: string;
+  position?: { start: { line: number } };
+  children?: MdastLikeNode[];
+}
+
+export interface MermaidCodeNode {
+  code: string;
+  lang: string;
+  line?: number;
+}
+
+/**
+ * Extracts all fenced `code` nodes whose language identifier is `mermaid` (case-insensitive)
+ * from a parsed mdast tree. Covers backtick fences (3+ backticks), tilde fences (`~~~mermaid`),
+ * indented fences, and fences with trailing info-string metadata (` ```mermaid title `).
+ */
+export function extractMermaidCodeNodes(root: MdastLikeNode): MermaidCodeNode[] {
+  const blocks: MermaidCodeNode[] = [];
+  const visit = (node: MdastLikeNode): void => {
+    if (
+      node.type === "code" &&
+      typeof node.lang === "string" &&
+      node.lang.trim().toLowerCase() === "mermaid"
+    ) {
+      blocks.push({
+        code: node.value ?? "",
+        lang: node.lang.trim(),
+        line: node.position?.start.line,
+      });
+    }
+    for (const child of node.children ?? []) {
+      visit(child);
+    }
+  };
+  visit(root);
+  return blocks;
+}
+
+function splitMermaidStatements(line: string): string[] {
+  const parts: string[] = [];
+  let current = "";
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"' && !inSingle && line[i - 1] !== "\\") {
+      inDouble = !inDouble;
+    } else if (ch === "'" && !inDouble && line[i - 1] !== "\\") {
+      inSingle = !inSingle;
+    } else if (ch === ";" && !inSingle && !inDouble) {
+      parts.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.trim()) parts.push(current.trim());
+  return parts;
+}
+
+const MERMAID_FRONTMATTER_REGEX = /^\s*---\r?\n[\s\S]*?\r?\n---\s*(?:\r?\n|$)/;
+const MERMAID_INTERACTION_STMT = /^(?:click|links?)\s+(?!--|==|-\.|~~|[([>{])/i;
+const MERMAID_CALL_STMT = /^call\s+[A-Za-z_$][\w$.]*\s*\(/i;
+const MERMAID_HREF_ATTR = /\bhref\s*(?:=|\s*["'])/i;
+
+/**
+ * Detects Mermaid directives and interactive link/callback statements (`%%{init:...}%%`,
+ * YAML frontmatter config, `click ...`, `link ...`, `links ...`, `href`, `call(...)`)
+ * that still execute or render arbitrary external links under Mermaid `securityLevel: "strict"`.
+ */
+export function findUnsafeMermaidDirectives(code: string): string[] {
+  const findings: string[] = [];
+
+  if (MERMAID_FRONTMATTER_REGEX.test(code)) {
+    findings.push("禁止使用 Mermaid YAML frontmatter 配置头 (--- ... ---)");
+  }
+  if (/%%\{/.test(code)) {
+    findings.push("禁止使用 Mermaid %%{...}%% 指令（如 %%{init:...}%%）");
+  }
+
+  for (const rawLine of code.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || trimmed.startsWith("%%")) continue;
+
+    for (const stmt of splitMermaidStatements(trimmed)) {
+      if (!stmt || stmt.startsWith("%%")) continue;
+      if (
+        MERMAID_INTERACTION_STMT.test(stmt) ||
+        MERMAID_CALL_STMT.test(stmt) ||
+        MERMAID_HREF_ATTR.test(stmt)
+      ) {
+        findings.push(`禁止在 Mermaid 图中使用交互链接或回调语句: ${stmt.slice(0, 80)}`);
+      }
+    }
+  }
+
+  return findings;
+}
+
+

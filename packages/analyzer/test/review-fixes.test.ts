@@ -668,4 +668,85 @@ describe("cold-start fact-check follow-ups", () => {
       expect((await validate(ok)).filter((e) => e.message.includes("尖括号"))).toEqual([]);
     }
   });
+
+  it("extracts Mermaid via mdast across tilde/4-backtick fences, validates tour & gems summaries, and blocks click/href/call/%%{init", async () => {
+    const repo = createBigFileRepo();
+    const readRanges = [{ path: "src/engine.ts", startLine: 1, endLine: 3 }];
+
+    // Tilde fence ~~~mermaid satisfies architecture requirement and still undergoes syntax + tag-like + directive checks
+    const okTilde = await validateReportSubmission(
+      {
+        architecture: {
+          markdown: [
+            "核心数据流如下：",
+            "",
+            "~~~mermaid",
+            "flowchart TD",
+            '  Branch -->|"Call / Seq"| Direct["Direct Handler Call (Sync/Async)"]',
+            '  Direct -->|"建立双向 Link"| End["Done"]',
+            "  linkStyle 0 stroke:#64748b",
+            "~~~",
+          ].join("\n"),
+        },
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges },
+    );
+    expect(okTilde).toEqual([]);
+
+    // Tilde & 4-backtick fences with unsafe directives or broken syntax cannot bypass validator
+    const unsafeCases = [
+      "~~~mermaid\nflowchart TD\n  A --> B\n  click A href \"https://evil.example\" _blank\n~~~",
+      "````mermaid\nflowchart TD\n  A --> B; click A \"https://evil.example\"\n````",
+      "```mermaid title\nflowchart TD\n  A --> B\n  click A call pwn()\n```",
+      "```mermaid\nflowchart TD\n  A --> B\n  link A \"https://evil.example\"\n```",
+      "```mermaid\nflowchart TD\n  A --> B\n  links A {\"Docs\": \"https://evil.example\"}\n```",
+      "```mermaid\n%%{init: {\"themeCSS\": \"body{display:none}\"}}%%\nflowchart TD\n  A --> B\n```",
+      "```mermaid\n---\nconfig:\n  theme: base\n---\nflowchart TD\n  A --> B\n```",
+    ];
+    for (const md of unsafeCases) {
+      const errs = await validateReportSubmission(
+        { architecture: { markdown: `架构说明文字足够长：\n\n${md}\n` }, finalize: false } as never,
+        { finalized: false },
+        { repoRoot: repo, readRanges },
+      );
+      expect(errs.map((e) => e.message).join("\n")).toMatch(/禁止/);
+    }
+
+    // tour and gems summaries also run Mermaid validation
+    const tourGemErrs = await validateReportSubmission(
+      {
+        tour: [
+          {
+            step: 1,
+            title: "步骤一",
+            summary: "步骤一说明：\n\n~~~mermaid\nflowchart TD\n  A[\"Vec<u8>\"] --> B\n~~~",
+            evidence: ENGINE_EVIDENCE,
+          },
+          {
+            step: 2,
+            title: "步骤二",
+            summary: "步骤二正常纯文本说明，长度超过二十个字符。",
+            evidence: ENGINE_EVIDENCE,
+          },
+        ],
+        gems: [
+          {
+            title: "亮点一",
+            summary: "亮点一说明：\n\n```mermaid\nflowchart TD\n  A --> B\n  click A href \"https://evil.example\"\n```",
+            evidence: ENGINE_EVIDENCE,
+          },
+          { title: "亮点二", summary: "亮点二正常纯文本说明，长度超过二十个字符。", evidence: ENGINE_EVIDENCE },
+          { title: "亮点三", summary: "亮点三正常纯文本说明，长度超过二十个字符。", evidence: ENGINE_EVIDENCE },
+        ],
+        finalize: false,
+      } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges },
+    );
+    const sections = tourGemErrs.map((e) => e.section);
+    expect(sections).toContain("tour[step=1]");
+    expect(sections).toContain("gems[1]");
+  });
 });

@@ -1,3 +1,4 @@
+import { extractMermaidCodeNodes, type MdastLikeNode, type MermaidCodeNode } from "@repo-anatomy/schema";
 import type { Root } from "mdast";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
@@ -15,6 +16,15 @@ const markdownParser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFr
 
 export function parseMarkdown(markdown: string): Root {
   return markdownParser.parse(markdown);
+}
+
+/** Extracts all Mermaid code blocks from markdown using the shared mdast parser. */
+export function extractMermaidNodes(markdown: string): MermaidCodeNode[] {
+  return extractMermaidCodeNodes(parseMarkdown(markdown) as unknown as MdastLikeNode);
+}
+
+export function extractMermaidBlocks(markdown: string): string[] {
+  return extractMermaidNodes(markdown).map((node) => node.code);
 }
 
 interface MdNode {

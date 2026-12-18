@@ -1,3 +1,8 @@
+import {
+  extractMermaidCodeNodes,
+  findUnsafeMermaidDirectives,
+  type MdastLikeNode,
+} from "@repo-anatomy/schema";
 import type { Root } from "mdast";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
@@ -22,6 +27,11 @@ function walk(node: MdNode, visit: (n: MdNode) => void): void {
   }
 }
 
+export function extractMermaidBlocks(markdown: string): string[] {
+  const tree = markdownParser.parse(markdown) as Root as unknown as MdastLikeNode;
+  return extractMermaidCodeNodes(tree).map((n) => n.code);
+}
+
 export function checkMarkdownSafety(
   markdown: string,
   extraAllowedHosts: string[] = [],
@@ -33,6 +43,16 @@ export function checkMarkdownSafety(
   ]);
   const issues: string[] = [];
   const tree = markdownParser.parse(markdown) as Root as unknown as MdNode;
+
+  for (const node of extractMermaidCodeNodes(tree as unknown as MdastLikeNode)) {
+    const where = node.line ? `line ${node.line}` : "unknown line";
+    if (node.lang !== "mermaid") {
+      issues.push(`Uppercase Mermaid fence disallowed (${where}): ${node.lang}`);
+    }
+    for (const unsafe of findUnsafeMermaidDirectives(node.code)) {
+      issues.push(`Unsafe Mermaid directive (${where}): ${unsafe}`);
+    }
+  }
 
   walk(tree, (node) => {
     const where = node.position ? `line ${node.position.start.line}` : "unknown line";
