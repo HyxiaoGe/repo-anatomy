@@ -8,5 +8,8 @@
     "directory": "./packages/site/dist",
     // Serve the site's 404.html (packages/site/src/pages/404.astro) for unknown paths.
     "not_found_handling": "404-page"
-  }
+  },
+  // Required by `wrangler preview`, which Workers Builds runs for pull-request branches. Empty: previews
+  // use the same assets and settings as production (assets stay at the top level).
+  "previews": {}
 }
