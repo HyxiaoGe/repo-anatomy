@@ -1,0 +1,32 @@
+{
+  "oneLiner": "开源跨平台局域网文件与消息传输工具（AirDrop 替代品），采用 Rust 核心协议引擎与 Flutter 多端 UI 混合架构，支持基于 HTTPS 与 TLS 证书指纹固定的安全点对点传输。",
+  "primaryLanguage": "Rust",
+  "domains": [
+    "networking",
+    "desktop-mobile"
+  ],
+  "difficulty": "intermediate",
+  "coreEntrypoints": [
+    "packages/core/src/lib.rs",
+    "packages/core/src/http/server/mod.rs",
+    "packages/core/src/http/client/mod.rs",
+    "packages/core/src/discovery/mod.rs",
+    "packages/localsend_isolates/lib/isolate.dart",
+    "app/lib/main.dart",
+    "cli/src/main.rs"
+  ],
+  "competitors": [
+    "schollz/croc"
+  ],
+  "lang": "zh-CN",
+  "slug": "localsend__localsend",
+  "ownerRepo": "localsend/localsend",
+  "repoId": 578822531,
+  "repoUrl": "https://github.com/localsend/localsend",
+  "commitSha": "c9c3e3fc01fbf96a835838b067a30f51787344bc",
+  "generatedAt": "2026-12-18",
+  "model": "google/gemini-4-hydrogen",
+  "promptVersion": "0.7.1",
+  "costUsd": 0.1671,
+  "hasMermaid": true
+}
