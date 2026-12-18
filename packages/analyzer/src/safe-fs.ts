@@ -140,6 +140,16 @@ export function isSensitiveFile(fileName: string): boolean {
  * Safely resolves a repository-relative path inside `repoRoot`.
  * Rejects absolute paths, path traversal, IGNORED_DIRS segments, and any symlink component.
  */
+/**
+ * Splits file content into lines the way editors, `wc -l` and GitHub number them: a trailing newline
+ * ends the last line instead of starting an empty extra one ("a\nb\n" has 2 lines, not 3).
+ */
+export function splitSourceLines(content: string): string[] {
+  const lines = content.split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
 export function safeResolveInRepo(repoRoot: string, relPath: string): string {
   if (!relPath || relPath.includes("\0")) {
     throw new SafeFsError("Invalid path");

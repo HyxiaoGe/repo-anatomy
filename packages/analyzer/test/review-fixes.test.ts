@@ -555,14 +555,14 @@ describe("Hono run follow-ups: comparison repos must be listed competitors", () 
 describe("Content format: fixed domain tags and repository-name titles", () => {
   const meta = () => ({ ...fullValidPayload().meta, lang: "zh-CN" });
 
-  it("accepts only 1-3 distinct tags from the fixed list", () => {
+  it("accepts only 1-2 distinct tags from the fixed list", () => {
     const accepts = (domains: string[]) => RepoMetaSchema.safeParse({ ...meta(), domains }).success;
     expect(accepts(["cli", "search-text"])).toBe(true);
     expect(accepts([])).toBe(false);
     expect(accepts(["dev-tools"])).toBe(false); // made-up tag
     expect(accepts(["CLI"])).toBe(false); // ids are exact
     expect(accepts(["cli", "cli"])).toBe(false);
-    expect(accepts(["cli", "devtools", "systems", "security"])).toBe(false);
+    expect(accepts(["cli", "devtools", "systems"])).toBe(false);
   });
 
   it("no longer takes a model-written title", () => {
@@ -609,5 +609,40 @@ describe("frp run follow-ups: malformed citations are rejected", () => {
   it("allows double brackets inside code, such as TOML array tables", async () => {
     const errors = await validate("Cargo 用 `[[bin]]` 声明可执行文件：\n\n```toml\n[[bin]]\nname = \"rg\"\n```\n");
     expect(errors.filter((e) => e.message.includes("引用格式不对"))).toEqual([]);
+  });
+});
+
+describe("cold-start fact-check follow-ups", () => {
+  it("numbers lines like GitHub: a trailing newline does not add an extra line", async () => {
+    const repo = createBigFileRepo(); // src/engine.ts is 3 lines ending with a newline
+    const state = newState();
+    const tools = createAnatomyTools(repo, state, {});
+    const read = resultText(await runTool(tools, "repo_read", { path: "src/engine.ts" }));
+    expect(read).toContain("(lines 1-3 of 3)");
+    expect(state.readRanges.at(-1)).toMatchObject({ startLine: 1, endLine: 3 });
+
+    const errors = await validateReportSubmission(
+      { health: { markdown: "入口函数见 [[src/engine.ts#L1-L4]]，只有一行实现。" }, finalize: false } as never,
+      { finalized: false },
+      { repoRoot: repo, readRanges: [{ path: "src/engine.ts", startLine: 1, endLine: 4 }] },
+    );
+    expect(errors.map((e) => e.message).join("\n")).toContain("文件共 3 行");
+  });
+
+  it("rejects Mermaid labels that strict-mode rendering would strip as HTML tags", async () => {
+    const repo = createBigFileRepo();
+    const architecture = (label: string) => ({
+      markdown: `整体结构如下：\n\n\`\`\`mermaid\nflowchart TD\n  A["${label}"] --> B["engine"]\n\`\`\`\n`,
+    });
+    const validate = (label: string) =>
+      validateReportSubmission({ architecture: architecture(label), finalize: false } as never, { finalized: false }, {
+        repoRoot: repo,
+        readRanges: [],
+      });
+    const bad = await validate("environments: Record<string, DevEnvironment>");
+    expect(bad.map((e) => e.message).join("\n")).toContain("#lt;");
+    for (const ok of ["environments: Record#lt;string, Env#gt;", "两行<br/>标签", "a <= b"]) {
+      expect((await validate(ok)).filter((e) => e.message.includes("尖括号"))).toEqual([]);
+    }
   });
 });

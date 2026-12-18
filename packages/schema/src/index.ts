@@ -61,7 +61,7 @@ export const CompetitorSchema = z
 
 /**
  * Fixed domain tags. meta.json stores the id; the site shows the label; the hint tells the model
- * what belongs under the tag. Each report picks 1-3. When a new kind of project shows up, add a tag
+ * what belongs under the tag. Each report picks 1-2. When a new kind of project shows up, add a tag
  * here instead of letting the model invent one.
  */
 export const DOMAIN_TAGS = [
@@ -112,7 +112,7 @@ export const RepoMetaSchema = z.object({
   domains: z
     .array(DomainTagSchema)
     .min(1)
-    .max(3)
+    .max(2)
     .refine((tags) => new Set(tags).size === tags.length, "domains must not repeat a tag"),
   difficulty: z.enum(["beginner", "intermediate", "advanced"]),
   coreEntrypoints: z.array(z.string().min(1)).min(1).max(10),

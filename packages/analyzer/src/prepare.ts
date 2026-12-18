@@ -16,6 +16,7 @@ import {
   IGNORED_DIRS,
   isSensitiveFile,
   safeResolveInRepo,
+  splitSourceLines,
 } from "./safe-fs.js";
 import { executeRepoTree } from "./tools/index.js";
 
@@ -198,7 +199,7 @@ function readSafeSnippet(repoDir: string, relPath: string, maxLines: number): st
   try {
     const abs = safeResolveInRepo(repoDir, relPath);
     assertReadableSourceFile(abs, relPath);
-    const lines = readFileSync(abs, "utf8").split("\n");
+    const lines = splitSourceLines(readFileSync(abs, "utf8"));
     const clipped = lines.slice(0, maxLines).join("\n");
     return lines.length > maxLines ? `${clipped}\n... (truncated at ${maxLines} lines)` : clipped;
   } catch {

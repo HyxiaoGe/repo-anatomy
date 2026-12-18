@@ -11,6 +11,7 @@ import {
   MAX_READ_LINES,
   RG_EXCLUDE_GLOBS,
   safeResolveInRepo,
+  splitSourceLines,
 } from "../safe-fs.js";
 import {
   validateReportSubmission,
@@ -272,7 +273,7 @@ export function createAnatomyTools(
       // Record the canonical path ("./src//a.ts" -> "src/a.ts") so citations match what was read.
       const canonicalRel = relative(canonicalRoot, absPath).split(sep).join("/");
 
-      const allLines = readFileSync(absPath, "utf8").split("\n");
+      const allLines = splitSourceLines(readFileSync(absPath, "utf8"));
       const effectiveStart = Math.min(startLine, Math.max(1, allLines.length));
       const requestedEnd = endLine ?? effectiveStart + MAX_READ_LINES - 1;
       const effectiveEnd = Math.min(

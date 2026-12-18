@@ -15,7 +15,7 @@ import {
   isSafeRepoPath,
   parseMarkdown,
 } from "./markdown-safety.js";
-import { assertReadableSourceFile, safeResolveInRepo } from "./safe-fs.js";
+import { assertReadableSourceFile, safeResolveInRepo, splitSourceLines } from "./safe-fs.js";
 import type { ReadRangeRecord } from "./tools/index.js";
 
 export interface ValidationErrorItem {
@@ -48,6 +48,24 @@ export interface ValidationOptions {
 }
 
 const CITATION_REGEX = /\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]/g;
+// `<` followed by a letter or "/" reads as an HTML tag. Strict-mode Mermaid sanitizes labels with
+// DOMPurify, so "Record<string, Env>" renders as "Record". Line breaks (<br>, <br/>) are allowed.
+const MERMAID_TAG_LIKE = /<(?!br\s*\/?>)[A-Za-z/!]/gi;
+
+/** Snippets in mermaid blocks that strict-mode rendering would strip as HTML tags. */
+export function findMermaidTagLikeText(markdown: string): string[] {
+  const found: string[] = [];
+  for (const block of markdown.matchAll(/```mermaid\r?\n([\s\S]*?)```/g)) {
+    for (const line of block[1].split("\n")) {
+      for (const m of line.matchAll(MERMAID_TAG_LIKE)) {
+        const index = m.index ?? 0;
+        found.push(line.slice(Math.max(0, index - 20), index + 25).trim());
+      }
+    }
+  }
+  return found;
+}
+
 const CITATION_EXACT = /^\[\[([^\]#\s]+)#L(\d+)(?:-L(\d+))?\]\]$/;
 const DOUBLE_BRACKETS = /\[\[[^[\]\n]*\]\]/g;
 
@@ -179,7 +197,7 @@ function validateEvidenceItem(
     return;
   }
 
-  const lines = readFileSync(resolved.abs, "utf8").split("\n");
+  const lines = splitSourceLines(readFileSync(resolved.abs, "utf8"));
   if (ev.startLine < 1 || ev.endLine > lines.length || ev.endLine < ev.startLine) {
     errors.push({
       section,
@@ -233,7 +251,7 @@ function validateInlineCitations(
       continue;
     }
 
-    const lines = readFileSync(resolved.abs, "utf8").split("\n");
+    const lines = splitSourceLines(readFileSync(resolved.abs, "utf8"));
     if (startLine < 1 || endLine > lines.length || endLine < startLine) {
       errors.push({
         section,
@@ -270,6 +288,13 @@ async function validateMermaidBlocks(
 ): Promise<void> {
   const blocks = [...markdown.matchAll(MERMAID_BLOCK_REGEX)].map((m) => m[1]);
   if (blocks.length === 0) return;
+
+  for (const snippet of findMermaidTagLikeText(markdown)) {
+    errors.push({
+      section,
+      message: `Mermaid 图里的尖括号会被当成 HTML 标签清理掉（站点以 strict 模式渲染）：${snippet}。请改用 #lt; 和 #gt;，例如 Record#lt;string, Env#gt;；换行用 <br/>`,
+    });
+  }
 
   const mermaid = await getMermaidParser();
   for (let i = 0; i < blocks.length; i++) {
