@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { checkPublishedContent } from "./check-content.js";
 import { gitTopLevel, invocationDir } from "./paths.js";
 import { publishRunToContent } from "./publish.js";
+import { rerenderPublishedContent } from "./rerender.js";
 
 function optionValue(args: string[], name: string): string | undefined {
   const idx = args.indexOf(name);
@@ -15,6 +16,22 @@ function collectAllowedHosts(args: string[]): string[] {
     if (args[i] === "--allow-host" && args[i + 1]) hosts.push(args[i + 1]);
   }
   return hosts;
+}
+
+const FLAGS_WITH_VALUE = new Set(["--content", "--allow-host", "--remote", "--base"]);
+
+function collectPositionals(args: string[]): string[] {
+  const positionals: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (FLAGS_WITH_VALUE.has(arg)) {
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--") || arg === "-h") continue;
+    positionals.push(arg);
+  }
+  return positionals;
 }
 
 function main(): void {
@@ -30,11 +47,13 @@ function main(): void {
         "  anatomy-publish <run-dir> [--content <content-root>] [--allow-host <host>]...",
         "                  [--create-pr [--remote origin] [--base main]]",
         "  anatomy-publish --check [--content <content-root>] [--allow-host <host>]...",
+        "  anatomy-publish --rerender [owner/repo | slug]... [--force] [--dry-run] [--content <content-root>]",
         "",
         "Without --create-pr the report is written to <repo>/content/repos/<owner>__<repo>/ for local preview.",
         "With --create-pr it is committed on a new branch from <remote>/<base> in a temporary worktree,",
         "pushed, and opened as a pull request; your current checkout is not modified.",
-        "With --check every published report under <content-root>/repos/ is re-checked for secrets, safety, and schema.",
+        "With --check every published report under <content-root>/repos/ is re-checked for secrets, safety, sync, and schema.",
+        "With --rerender report.md is regenerated from (meta.json + report.json) without calling any LLM.",
       ].join("\n"),
     );
     return;
@@ -45,6 +64,43 @@ function main(): void {
   const contentArg = optionValue(args, "--content");
   const contentRoot = contentArg ? resolve(cwd, contentArg) : join(repoRoot ?? cwd, "content");
   const extraAllowedHosts = collectAllowedHosts(args);
+
+  if (args.includes("--rerender")) {
+    const targets = collectPositionals(args);
+    const force = args.includes("--force");
+    const dryRun = args.includes("--dry-run");
+    const result = rerenderPublishedContent({
+      contentRoot,
+      targets: targets.length > 0 ? targets : undefined,
+      force,
+      dryRun,
+      extraAllowedHosts,
+    });
+    if (!result.ok) {
+      console.error(
+        `[publisher] Rerender failed (${result.issues.length} issue(s)):`,
+      );
+      for (const issue of result.issues) {
+        console.error(`  [${issue.slug}] (${issue.kind}) ${issue.message}`);
+        if (issue.secretFindings?.length) {
+          console.error(`    Secrets: ${JSON.stringify(issue.secretFindings)}`);
+        }
+        if (issue.safetyIssues?.length) {
+          console.error(`    Safety:\n      - ${issue.safetyIssues.join("\n      - ")}`);
+        }
+      }
+      process.exitCode = 1;
+      return;
+    }
+    const modePrefix = dryRun ? "[dry-run] " : "";
+    console.log(
+      `[publisher] ${modePrefix}Rerender complete: updated=${result.updatedSlugs.length}, unchanged=${result.unchangedSlugs.length}, skippedLegacy=${result.skippedLegacySlugs.length}.`,
+    );
+    if (result.updatedSlugs.length > 0) {
+      console.log(`  Updated: ${result.updatedSlugs.join(", ")}`);
+    }
+    return;
+  }
 
   if (args.includes("--check")) {
     const audit = checkPublishedContent(contentRoot, extraAllowedHosts);

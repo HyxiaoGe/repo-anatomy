@@ -15,7 +15,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node -e \"console.log('@repo-anatomy/schema: ok')\""
+    "test": "tsc -p tsconfig.json && node --test test/*.test.ts"
   },
   "dependencies": {
     "zod": "^4.0.0"

@@ -1,4 +1,13 @@
-import { extractMermaidCodeNodes, type MdastLikeNode, type MermaidCodeNode } from "@repo-anatomy/schema";
+import {
+  codeSpan,
+  escapeMarkdownPreservingCodeSpans,
+  escapeMarkdownText,
+  extractMermaidCodeNodes,
+  isSafeRepoPath,
+  type MdastLikeNode,
+  type MermaidCodeNode,
+} from "@repo-anatomy/schema";
+export { codeSpan, escapeMarkdownPreservingCodeSpans, escapeMarkdownText, isSafeRepoPath };
 import type { Root } from "mdast";
 import remarkCjkFriendly from "remark-cjk-friendly";
 import remarkGfm from "remark-gfm";
@@ -113,88 +122,6 @@ export function collectInlineCodeAndLinks(markdown: string): { inlineCode: strin
   return { inlineCode, urls };
 }
 
-const ASCII_PUNCTUATION = /[!-/:-@[-`{-~]/g;
-
-/**
- * Renders arbitrary plain text as literal markdown text: newlines become spaces and every
- * ASCII punctuation character is backslash-escaped (CommonMark allows escaping all of them),
- * so the text cannot turn into HTML, markdown links, emphasis or headings.
- *
- * Escaping does NOT stop GFM bare-URL/www/email autolinks: remark-gfm finds those in text
- * nodes after escapes are resolved. Use findLinksInPlainText() to reject such values.
- */
-export function escapeMarkdownText(text: string): string {
-  return text
-    .replace(/\s*[\r\n]+\s*/g, " ")
-    .replace(ASCII_PUNCTUATION, (ch) => `\\${ch}`);
-}
-
-/**
- * Escapes arbitrary plain text like escapeMarkdownText(), except matched backtick code spans
- * (`foo` or ``foo ` bar``) are preserved as safe inline code spans via codeSpan().
- * Unmatched backticks and empty backtick runs are escaped as literal backticks, while
- * everything outside code spans remains fully escaped (no links, emphasis, headings, or HTML).
- */
-export function escapeMarkdownPreservingCodeSpans(text: string): string {
-  const flat = text.replace(/\s*[\r\n]+\s*/g, " ");
-  let out = "";
-  let cursor = 0;
-
-  while (cursor < flat.length) {
-    const tickStart = flat.indexOf("`", cursor);
-    if (tickStart === -1) {
-      out += escapeMarkdownText(flat.slice(cursor));
-      break;
-    }
-
-    if (tickStart > cursor) {
-      out += escapeMarkdownText(flat.slice(cursor, tickStart));
-    }
-
-    let tickEnd = tickStart;
-    while (tickEnd < flat.length && flat[tickEnd] === "`") {
-      tickEnd += 1;
-    }
-    const tickLen = tickEnd - tickStart;
-
-    let searchPos = tickEnd;
-    let closeStart = -1;
-    while (searchPos < flat.length) {
-      const nextTick = flat.indexOf("`", searchPos);
-      if (nextTick === -1) break;
-      let nextEnd = nextTick;
-      while (nextEnd < flat.length && flat[nextEnd] === "`") {
-        nextEnd += 1;
-      }
-      if (nextEnd - nextTick === tickLen) {
-        closeStart = nextTick;
-        break;
-      }
-      searchPos = nextEnd;
-    }
-
-    if (closeStart === -1) {
-      out += escapeMarkdownText(flat.slice(tickStart, tickEnd));
-      cursor = tickEnd;
-      continue;
-    }
-
-    const inner = flat.slice(tickEnd, closeStart);
-    if (inner.trim().length === 0) {
-      out += escapeMarkdownText(flat.slice(tickStart, closeStart + tickLen));
-    } else {
-      const trimmed =
-        inner.length >= 2 && inner.startsWith(" ") && inner.endsWith(" ")
-          ? inner.slice(1, -1)
-          : inner;
-      out += codeSpan(trimmed);
-    }
-    cursor = closeStart + tickLen;
-  }
-
-  return out;
-}
-
 /** URLs that a plain-text value would still turn into once escaped and rendered (GFM autolinks). */
 export function findLinksInPlainText(text: string): string[] {
   const urls: string[] = [];
@@ -215,31 +142,4 @@ export function findLinksInCodePreservingText(text: string): string[] {
     }
   });
   return urls;
-}
-
-/**
- * Renders arbitrary text as one inline code span. The fence is longer than any backtick run
- * inside the text, so backticks in file names or symbols cannot close the span early.
- */
-export function codeSpan(text: string): string {
-  const flat = text.replace(/[\r\n]+/g, " ");
-  const longestRun = Math.max(0, ...(flat.match(/`+/g) ?? []).map((run) => run.length));
-  const fence = "`".repeat(longestRun + 1);
-  const pad = /^[`\s]|[`\s]$/.test(flat) ? " " : "";
-  return `${fence}${pad}${flat}${pad}${fence}`;
-}
-
-const SAFE_PATH_SEGMENT = /^(?!.*(?:\[\[|\]\]))[\p{L}\p{M}\p{N}._@+\-[\]()$]+$/u;
-
-/**
- * Repository paths that may appear in citations and permalinks: Unicode letters/marks, digits and
- * `._@+-[]()$` per segment (for framework routes such as `app/(auth)/[id]/page.tsx`, `[...slug]`, `$id.tsx`),
- * `/` between segments, no `.`/`..` segments, and no `[[`/`]]` citation delimiters.
- * Still excludes spaces, backticks, angle brackets (`<>`), backslashes, and control/newline chars.
- */
-export function isSafeRepoPath(path: string): boolean {
-  if (!path || path.length > 300) return false;
-  return path
-    .split("/")
-    .every((segment) => SAFE_PATH_SEGMENT.test(segment) && segment !== "." && segment !== "..");
 }

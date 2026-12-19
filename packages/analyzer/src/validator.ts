@@ -1,8 +1,14 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { posix, relative, sep } from "node:path";
 import {
+  canBuildPermalink,
   findUnsafeMermaidDirectives,
+  githubBlobUrl,
+  INLINE_CITATION_REGEX,
   isValidOwnerRepo,
+  normalizeRepoRelPath,
+  rewriteCitationsToPermalinks,
+  unwrapCodeSpanCitations,
   type Evidence,
   type ReportDraft,
   type SubmitReportArgs,
@@ -10,7 +16,6 @@ import {
 } from "@repo-anatomy/schema";
 import { JSDOM } from "jsdom";
 import {
-  codeSpan,
   collectInlineCodeAndLinks,
   extractMermaidBlocks,
   extractMermaidNodes,
@@ -20,6 +25,13 @@ import {
   isSafeRepoPath,
   parseMarkdown,
 } from "./markdown-safety.js";
+export {
+  canBuildPermalink,
+  githubBlobUrl,
+  normalizeRepoRelPath,
+  rewriteCitationsToPermalinks,
+  unwrapCodeSpanCitations,
+};
 import { assertReadableSourceFile, safeResolveInRepo, splitSourceLines } from "./safe-fs.js";
 import type { ReadRangeRecord } from "./tools/index.js";
 
@@ -52,7 +64,7 @@ export interface ValidationOptions {
   onWarning?: (message: string) => void;
 }
 
-const CITATION_REGEX = /\[\[((?:(?!\[\[|\]\])[^\s#`<>])+)#L(\d+)(?:-L(\d+))?\]\]/g;
+const CITATION_REGEX = INLINE_CITATION_REGEX;
 // `<` followed by a letter or "/" reads as an HTML tag. Strict-mode Mermaid sanitizes labels with
 // DOMPurify, so "Record<string, Env>" renders as "Record". Line breaks (<br>, <br/>) are allowed.
 const MERMAID_TAG_LIKE = /<(?!br\s*\/?>)[A-Za-z/!]/gi;
@@ -69,15 +81,6 @@ export function findMermaidTagLikeText(markdown: string): string[] {
     }
   }
   return found;
-}
-
-// The model sometimes wraps a citation in a code span: `[[path#L1-L9]]`. Rewritten as-is, the
-// backticks split the link markup into two code spans and the raw URL shows up on the page.
-const CODE_SPAN_CITATION_REGEX = /(?<!`)`(\[\[(?:(?!\[\[|\]\])[^\s#`<>])+#L\d+(?:-L\d+)?\]\])`(?!`)/g;
-
-/** Removes the backticks around citations that are the whole content of a code span. */
-export function unwrapCodeSpanCitations(markdown: string): string {
-  return markdown.replace(CODE_SPAN_CITATION_REGEX, "$1");
 }
 
 const CITATION_EXACT = /^\[\[((?:(?!\[\[|\]\])[^\s#`<>])+)#L(\d+)(?:-L(\d+))?\]\]$/;
@@ -138,11 +141,6 @@ async function getMermaidParser(): Promise<{ parse: (code: string) => Promise<un
     })();
   }
   return mermaidInitPromise;
-}
-
-/** Normalizes a repository-relative path for comparison ("./src//a.ts" -> "src/a.ts"). */
-export function normalizeRepoRelPath(path: string): string {
-  return posix.normalize(path.replace(/\\/g, "/")).replace(/^(\.\/)+/, "");
 }
 
 function errorText(err: unknown): string {
@@ -863,46 +861,4 @@ export async function validateReportSubmission(
   }
 
   return errors;
-}
-
-function encodeRepoPathSegment(segment: string): string {
-  return encodeURIComponent(segment).replace(/\(/g, "%28").replace(/\)/g, "%29");
-}
-
-/** Commit-pinned GitHub blob URL with each path segment percent-encoded (including `(` and `)`). */
-export function githubBlobUrl(
-  ownerRepo: string,
-  commitSha: string,
-  relPath: string,
-  anchor: string,
-): string {
-  const encodedPath = relPath.split("/").map(encodeRepoPathSegment).join("/");
-  return `https://github.com/${ownerRepo}/blob/${commitSha}/${encodedPath}#${anchor}`;
-}
-
-export function canBuildPermalink(ownerRepo?: string, commitSha?: string): boolean {
-  return Boolean(
-    ownerRepo && commitSha && isValidOwnerRepo(ownerRepo) && /^[0-9a-f]{7,40}$/i.test(commitSha),
-  );
-}
-
-/**
- * Rewrites `[[path/to/file#L10-L42]]` into commit-pinned GitHub permalinks when ownerRepo & commitSha are available.
- * Citations whose path is not in the safe character set are left untouched (the validator rejects them).
- */
-export function rewriteCitationsToPermalinks(
-  markdown: string,
-  ownerRepo?: string,
-  commitSha?: string,
-): string {
-  if (!ownerRepo || !commitSha || !canBuildPermalink(ownerRepo, commitSha)) return markdown;
-  return unwrapCodeSpanCitations(markdown).replace(
-    CITATION_REGEX,
-    (full, relPath: string, start: string, end?: string) => {
-      const clean = normalizeRepoRelPath(relPath);
-      if (!isSafeRepoPath(clean)) return full;
-      const anchor = end ? `L${start}-L${end}` : `L${start}`;
-      return `[${codeSpan(`${clean}#${anchor}`)}](${githubBlobUrl(ownerRepo, commitSha, clean, anchor)})`;
-    },
-  );
 }

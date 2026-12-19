@@ -5,6 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import {
   SubmitReportArgsSchema,
+  type PatchableSectionId,
   type QuickStartDraft,
   type QuickStartSubmission,
   type ReportDraft,
@@ -78,6 +79,9 @@ export interface ToolSuiteState {
   validationWarnings: string[];
   validationHistory: SubmitAttempt[];
   usage: UsageTracker;
+  /** When set (`anatomy patch`), only these sections may be submitted and all of them must be patched before `finalize: true`. */
+  allowedSections?: ReadonlySet<PatchableSectionId>;
+  patchedSections?: Set<PatchableSectionId>;
 }
 
 const SUBMIT_FIELDS = [
@@ -574,6 +578,46 @@ export function createAnatomyTools(
       }
       const parsed = parsedResult.data;
       const submitted = submittedFields(parsed);
+      const submittedSectionIds = submitted.filter(
+        (field): field is PatchableSectionId => field !== "finalize",
+      );
+
+      if (state.allowedSections) {
+        const disallowed = submittedSectionIds.filter((sec) => !state.allowedSections!.has(sec));
+        if (disallowed.length > 0) {
+          const allowedList = [...state.allowedSections].join(", ");
+          const errMsg = `[patch] 当前为局部更新模式，仅允许提交指定板块 [${allowedList}]，禁止修改未授权板块 [${disallowed.join(", ")}]；请移除未授权字段后重试。`;
+          const { exhausted, remainingRepairs } = recordValidationFailure(
+            state,
+            "rejected",
+            submitted,
+            [errMsg],
+          );
+          if (exhausted) {
+            return {
+              content: [
+                {
+                  type: "text",
+                  text: `校验失败且已达到最大修复次数上限（${state.maxRepairAttempts} 次），终止会话：\n${errMsg}`,
+                },
+              ],
+              details: { ok: false, errors: [{ section: "patch", message: errMsg }], exhausted: true },
+              isError: true,
+              terminate: true,
+            };
+          }
+          return {
+            content: [
+              {
+                type: "text",
+                text: `${errMsg}（剩余修复机会：${remainingRepairs} 次）`,
+              },
+            ],
+            details: { ok: false, errors: [{ section: "patch", message: errMsg }], remainingRepairs },
+            isError: true,
+          };
+        }
+      }
 
       // Build candidate draft to check completeness without polluting accepted sections on failure
       const candidateQuickStart =
@@ -582,9 +626,12 @@ export function createAnatomyTools(
           : parsed.quickStart
             ? { ...parsed.quickStart, extractedCode: "" }
             : state.draft.quickStart;
+      const candidateHealth =
+        parsed.health === null ? undefined : (parsed.health ?? state.draft.health);
       const candidateDraft: ReportDraft = {
         ...state.draft,
         quickStart: candidateQuickStart,
+        health: candidateHealth,
         ...(parsed.meta ? { meta: parsed.meta } : {}),
         ...(parsed.positioning ? { positioning: parsed.positioning } : {}),
         ...(parsed.howItWorks ? { howItWorks: parsed.howItWorks } : {}),
@@ -593,7 +640,6 @@ export function createAnatomyTools(
         ...(parsed.tour ? { tour: parsed.tour } : {}),
         ...(parsed.gems ? { gems: parsed.gems } : {}),
         ...(parsed.comparison ? { comparison: parsed.comparison } : {}),
-        ...(parsed.health ? { health: parsed.health } : {}),
       };
 
       const errors = await validateReportSubmission(parsed, candidateDraft, {
@@ -624,7 +670,31 @@ export function createAnatomyTools(
       if (parsed.gems && !failedSections.has("gems")) state.draft.gems = parsed.gems;
       if (parsed.comparison && !failedSections.has("comparison"))
         state.draft.comparison = parsed.comparison;
-      if (parsed.health && !failedSections.has("health")) state.draft.health = parsed.health;
+      if (parsed.health === null) {
+        delete state.draft.health;
+      } else if (parsed.health && !failedSections.has("health")) {
+        state.draft.health = parsed.health;
+      }
+
+      if (state.patchedSections) {
+        for (const sec of submittedSectionIds) {
+          if (!failedSections.has(sec)) {
+            state.patchedSections.add(sec);
+          }
+        }
+      }
+
+      if (errors.length === 0 && parsed.finalize && state.allowedSections) {
+        const unpatched = [...state.allowedSections].filter(
+          (sec) => !state.patchedSections?.has(sec),
+        );
+        if (unpatched.length > 0) {
+          errors.push({
+            section: "patch",
+            message: `局部更新尚未提交目标板块 [${unpatched.join(", ")}]，请先更新并提交这些板块后再设置 finalize: true`,
+          });
+        }
+      }
 
       if (errors.length > 0) {
         const formattedErrors = errors.map((e) => `[${e.section}] ${e.message}`);

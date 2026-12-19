@@ -62,6 +62,8 @@ export interface PrepareRepoOptions {
   workRoot?: string;
   fetchExternalContext?: boolean;
   githubToken?: string;
+  /** Pin checkout to an exact 40-char commit SHA (used by `anatomy patch` to keep existing line anchors valid). */
+  commitSha?: string;
 }
 
 const EXT_TO_LANG: Record<string, string> = {
@@ -381,28 +383,92 @@ export async function prepareRepo(
     rmSync(workDir, { recursive: true, force: true });
   };
 
-  try {
-    const cloneRes = spawnSync(
-      "git",
-      ["-c", "core.symlinks=false", "clone", "--depth=1", "--single-branch", cloneUrl, repoDir],
-      {
-        encoding: "utf8",
-        timeout: CLONE_TIMEOUT_MS,
-        env: {
-          ...process.env,
-          GIT_LFS_SKIP_SMUDGE: "1",
-          GIT_TERMINAL_PROMPT: "0",
-        },
-      },
-    );
+  const gitEnv = {
+    ...process.env,
+    GIT_LFS_SKIP_SMUDGE: "1",
+    GIT_TERMINAL_PROMPT: "0",
+  };
 
-    if (cloneRes.error) {
-      throw cloneRes.error;
-    }
-    if (cloneRes.status !== 0) {
+  try {
+    const pinnedSha = options.commitSha?.trim().toLowerCase();
+    if (pinnedSha !== undefined && !/^[0-9a-f]{40}$/.test(pinnedSha)) {
       throw new Error(
-        `git clone failed (exit ${cloneRes.status}): ${cloneRes.stderr.trim()}`,
+        `Invalid pinned commitSha "${options.commitSha}": expected a full 40-character hex SHA.`,
       );
+    }
+
+    if (pinnedSha) {
+      mkdirSync(repoDir, { recursive: true });
+      const runGit = (gitArgs: string[], timeout = CLONE_TIMEOUT_MS) => {
+        const res = spawnSync("git", ["-C", repoDir, "-c", "core.symlinks=false", ...gitArgs], {
+          encoding: "utf8",
+          timeout,
+          env: gitEnv,
+        });
+        if (res.error) throw res.error;
+        return res;
+      };
+
+      const initRes = runGit(["init", "--quiet"], 5000);
+      if (initRes.status !== 0) {
+        throw new Error(`git init failed: ${initRes.stderr.trim()}`);
+      }
+      const cfgRes = runGit(["config", "core.symlinks", "false"], 5000);
+      if (cfgRes.status !== 0) {
+        throw new Error(`git config failed: ${cfgRes.stderr.trim()}`);
+      }
+      const remoteRes = runGit(["remote", "add", "origin", cloneUrl], 5000);
+      if (remoteRes.status !== 0) {
+        throw new Error(`git remote add failed: ${remoteRes.stderr.trim()}`);
+      }
+
+      let fetchRes = runGit(["fetch", "--depth=1", "origin", pinnedSha]);
+      if (fetchRes.status !== 0 && cloneUrl.startsWith("file://")) {
+        // Local git fixtures without uploadpack.allowAnySHA1InWant reject non-tip shallow SHA fetches.
+        fetchRes = runGit(["fetch", "origin"]);
+        if (fetchRes.status !== 0) {
+          throw new Error(
+            `git fetch failed for ${pinnedSha} (exit ${fetchRes.status}): ${fetchRes.stderr.trim()}`,
+          );
+        }
+        const checkoutLocal = runGit(["checkout", "--quiet", "--detach", pinnedSha], 10_000);
+        if (checkoutLocal.status !== 0) {
+          throw new Error(
+            `git checkout ${pinnedSha} failed (exit ${checkoutLocal.status}): ${checkoutLocal.stderr.trim()}`,
+          );
+        }
+      } else {
+        if (fetchRes.status !== 0) {
+          throw new Error(
+            `git fetch --depth=1 failed for ${pinnedSha} (exit ${fetchRes.status}): ${fetchRes.stderr.trim()}`,
+          );
+        }
+        const checkoutRes = runGit(["checkout", "--quiet", "--detach", "FETCH_HEAD"], 10_000);
+        if (checkoutRes.status !== 0) {
+          throw new Error(
+            `git checkout FETCH_HEAD failed (exit ${checkoutRes.status}): ${checkoutRes.stderr.trim()}`,
+          );
+        }
+      }
+    } else {
+      const cloneRes = spawnSync(
+        "git",
+        ["-c", "core.symlinks=false", "clone", "--depth=1", "--single-branch", cloneUrl, repoDir],
+        {
+          encoding: "utf8",
+          timeout: CLONE_TIMEOUT_MS,
+          env: gitEnv,
+        },
+      );
+
+      if (cloneRes.error) {
+        throw cloneRes.error;
+      }
+      if (cloneRes.status !== 0) {
+        throw new Error(
+          `git clone failed (exit ${cloneRes.status}): ${cloneRes.stderr.trim()}`,
+        );
+      }
     }
 
     const shaRes = spawnSync("git", ["-C", repoDir, "rev-parse", "HEAD"], {
@@ -413,6 +479,9 @@ export async function prepareRepo(
       throw new Error(`Failed to resolve HEAD commit SHA: ${shaRes.stderr.trim()}`);
     }
     const commitSha = shaRes.stdout.trim();
+    if (pinnedSha && commitSha.toLowerCase() !== pinnedSha) {
+      throw new Error(`Checked-out HEAD (${commitSha}) did not match pinned commitSha (${pinnedSha})`);
+    }
     const canonicalRepoDir = realpathSync(repoDir);
 
     const warnings: string[] = [];
