@@ -1,23 +1,21 @@
 {
-  "oneLiner": "基于 Pydantic AI 与持久化 Python REPL、通过原生 CDP 驱动云端隐身或本地浏览器的开源 AI Agent 基础设施。",
+  "oneLiner": "面向 AI Agent 的隐身浏览器基础设施与执行引擎，让大模型在持久 Python REPL 中直接通过原始 CDP 驱动云端或本地浏览器。",
+  "bestFor": "需要通过大模型自主编排多步网页操作、应对强反爬网站或需要兼顾云端隐身浏览器与本地 Chrome 控制的开发者与 AI 应用团队。",
   "primaryLanguage": "Python",
   "domains": [
     "llm-agent"
   ],
   "difficulty": "intermediate",
   "coreEntrypoints": [
-    "browser_use/__init__.py",
     "browser_use/agent/service.py",
     "browser_use/agent/loop.py",
     "browser_use/repl/session.py",
     "browser_use/repl/worker.py",
-    "browser_use/browser/browser.py",
-    "browser_use/mcp/cli_mcp.py"
+    "browser_use/browser/browser.py"
   ],
   "competitors": [
     "microsoft/playwright",
-    "browserbase/stagehand",
-    "skyvern-ai/skyvern"
+    "puppeteer/puppeteer"
   ],
   "lang": "zh-CN",
   "slug": "browser-use__browser-use",
@@ -25,9 +23,9 @@
   "repoId": 881458615,
   "repoUrl": "https://github.com/browser-use/browser-use",
   "commitSha": "68dd14f0b5203a086dac0f50acee6b3322e4bd7f",
-  "generatedAt": "2026-12-18",
+  "generatedAt": "2026-12-19",
   "model": "google/gemini-4-hydrogen",
-  "promptVersion": "0.7.1",
-  "costUsd": 0.2819,
+  "promptVersion": "1.0.2",
+  "costUsd": 0.3308,
   "hasMermaid": true
 }

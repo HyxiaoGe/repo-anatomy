@@ -1,19 +1,24 @@
 {
-  "oneLiner": "阿里巴巴开源的 Java 线上诊断工具，基于 Instrumentation 与字节码增强实现无侵入、不停机的生产环境排查。",
+  "oneLiner": "阿里巴巴开源的 Java 线上诊断工具，支持在不重启 JVM 和不修改代码的情况下对运行中应用进行动态追踪、反编译与性能剖析。",
+  "bestFor": "适合需要在不停机、不改代码的前提下，对运行中的 Java 8+ 生产或测试应用进行实时方法入参/返回值观测、慢调用链路追踪、类加载冲突排查与性能火焰图分析的研发及运维人员。",
   "primaryLanguage": "Java",
   "domains": [
-    "devtools"
+    "devtools",
+    "observability"
   ],
-  "difficulty": "advanced",
+  "difficulty": "intermediate",
   "coreEntrypoints": [
     "boot/src/main/java/com/taobao/arthas/boot/Bootstrap.java",
     "agent/src/main/java/com/taobao/arthas/agent334/AgentBootstrap.java",
     "spy/src/main/java/java/arthas/SpyAPI.java",
-    "core/src/main/java/com/taobao/arthas/core/server/ArthasBootstrap.java"
+    "core/src/main/java/com/taobao/arthas/core/server/ArthasBootstrap.java",
+    "core/src/main/java/com/taobao/arthas/core/advisor/Enhancer.java"
   ],
   "competitors": [
-    "alibaba/jvm-sandbox",
-    "async-profiler/async-profiler"
+    "jvm-profiling-tools/async-profiler",
+    "btraceio/btrace",
+    "openjdk/jmc",
+    "openjdk/jol"
   ],
   "lang": "zh-CN",
   "slug": "alibaba__arthas",
@@ -21,9 +26,9 @@
   "repoId": 146633589,
   "repoUrl": "https://github.com/alibaba/arthas",
   "commitSha": "30701d184c9f1b96eca019ec0fe8bec0b59691a5",
-  "generatedAt": "2026-12-18",
+  "generatedAt": "2026-12-19",
   "model": "google/gemini-4-hydrogen",
-  "promptVersion": "0.7.1",
-  "costUsd": 0.1672,
+  "promptVersion": "1.0.2",
+  "costUsd": 0.2707,
   "hasMermaid": true
 }
