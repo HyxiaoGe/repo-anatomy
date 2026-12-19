@@ -1,123 +1,192 @@
-# browser-use/browser-use 源码导读
+# browser-use/browser-use 项目透视与源码解读
 
-> 基于 Pydantic AI 与持久化 Python REPL、通过原生 CDP 驱动云端隐身或本地浏览器的开源 AI Agent 基础设施。
+> 面向 AI Agent 的隐身浏览器基础设施与执行引擎，让大模型在持久 Python REPL 中直接通过原始 CDP 驱动云端或本地浏览器。
 
 - **主语言**：Python
 - **领域**：大模型应用与 Agent
-- **阅读难度**：进阶
-- **核心入口**：`browser_use/__init__.py`, `browser_use/agent/service.py`, `browser_use/agent/loop.py`, `browser_use/repl/session.py`, `browser_use/repl/worker.py`, `browser_use/browser/browser.py`, `browser_use/mcp/cli_mcp.py`
-- **同类竞品**：`microsoft/playwright`, `browserbase/stagehand`, `skyvern-ai/skyvern`
-- **生成信息**：由 `google/gemini-4-hydrogen` 基于 commit `68dd14f` 生成于 2026-12-18
+- **适用场景**：需要通过大模型自主编排多步网页操作、应对强反爬网站或需要兼顾云端隐身浏览器与本地 Chrome 控制的开发者与 AI 应用团队。
+- **源码阅读难度**：进阶
+- **核心入口**：`browser_use/agent/service.py`, `browser_use/agent/loop.py`, `browser_use/repl/session.py`, `browser_use/repl/worker.py`, `browser_use/browser/browser.py`
+- **同类竞品**：`microsoft/playwright`, `puppeteer/puppeteer`
+- **生成信息**：由 `google/gemini-4-hydrogen` 基于 commit `68dd14f` 生成于 2026-12-19
 
-## 1. 一句话定位与走红背景
+## 1. 它是干嘛的与走红背景
 
-**一句话定位**：面向 AI Agent 的隐身浏览器基础设施与开源执行引擎，通过“模型 + 持久化 Python REPL + 原生 Chrome DevTools Protocol (CDP)”让 LLM 直接编写并执行 Python 代码来操控真实浏览器。
+`browser-use` 解决了传统 AI 浏览器 Agent 面临的两大核心痛点：**固定动作枚举表达能力受限（每步都要等大模型往返）**以及**本地自动化极易被网站反爬机制拦截**。
 
-**项目背景与演进**：
-- 仓库在 GitHub 上拥有 **123,804 Stars** 与 **13,887 Forks**（创建于 2024 年 10 月），是开源 AI 浏览器 Agent 领域关注度最高的项目之一。
-- 根据项目 README 与 Release 1.0.12 说明，团队在 1.0 版本中放弃了 0.x 时代复杂的 DOM 树提取与固定 JSON Action 调度器，全面转向基于 `pydantic-ai-slim` 与 `browser-harness` 的持久化 REPL + 原生 CDP 架构，并主打在 Stealth Bench V2 等反爬评测中取得高通过率的云端隐身浏览器能力（本地浏览器不带隐身设置）。
-- 除 Python 库外，项目还内置了 CLI 与以 `browser_exec` 为核心工具（另有 `browser_screenshot`、`browser_login`、`browser_feedback`）的 MCP Server（`browser-use --mcp`），可直接接入 Claude Code、Cursor 等 AI 编程客户端。
+在 1.0 版本中，项目从早期的“DOM 树序列化 + 固定动作调度器”彻底转向**代码即动作（Code-as-Action）**：由大模型直接编写 Python 代码在持久化的 REPL 进程中运行，并直连 Chrome DevTools Protocol（CDP）。同时，项目默认对接具备反检测、代理轮换和验证码处理能力的 Browser Use Cloud 隐身浏览器（也支持一键切换本地 Chromium 或附着用户已打开的 Chrome）。根据仓库 README 披露，该方案在 Stealth Bench V2、BrowserArena 等隐身评测中位居前列（社区标星超 12 万，Fork 超 1.3 万）。
 
-## 2. 核心架构图
+### 上手体感
 
-`browser-use` 1.0 彻底重构了 0.x 时代的 DOM 解析与多步 JSON Action 引擎，转向**“模型 + 持久化 Python REPL + 原生 CDP”**的极简架构：
+使用默认云端浏览器与默认网关模型运行一个网页信息采集任务（需先通过 `browser-use login` 或 `BROWSER_USE_API_KEY` 完成鉴权；也可传入自有 `llm` 与本地 `Browser('chromium')`）。
 
-1. **入口与兼容层（`browser_use/__init__.py`、`browser_use/agent/service.py`）**
-   通过 `_LAZY_IMPORTS` 按需加载核心符号 [`browser_use/__init__.py#L30-L43`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/__init__.py#L30-L43)，同时保留 0.x API 形态的 `Agent` 类 [`browser_use/agent/service.py#L221-L250`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/service.py#L221-L250)，将配置参数、敏感数据（`sensitive_data`）、工作区与生命周期管理统一桥接到新的 Pydantic AI 循环与 REPL 引擎。
+```python
+from browser_use import Agent
 
-2. **Pydantic AI 推理循环与上下文治理（`browser_use/agent/loop.py`）**
-   `run()` 在 `asyncio.timeout` 预算内驱动 Pydantic AI `Agent` 执行任务 [`browser_use/agent/loop.py#L1549-L1586`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1549-L1586)。模型通过 `sequential=True` 的 `python` 工具逐个执行代码单元（cell） [`browser_use/agent/loop.py#L187-L221`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L187-L221) [`browser_use/agent/loop.py#L1453-L1453`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1453-L1453)。针对长链路任务的 Token 与缓存成本，引擎实现了两项关键机制：
-   - **批量截图裁剪（`_prune_images`）**：当携带截图的 tool result 超过 `PRUNE_IMAGES_AT`（20）时，一次性只保留最近 `KEEP_IMAGE_RESULTS`（2）个 tool result 中的截图，避免每次新截图都改写历史导致 Prompt Cache 失效 [`browser_use/agent/loop.py#L1291-L1316`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1291-L1316)。
-   - **双轨上下文压缩**：OpenAI Responses 模型走服务端压缩与 `overflow_only` 兜底，其余模型通过 `_compact()` 将早期对话归档为磁盘 JSON 并生成摘要检查点 [`browser_use/agent/loop.py#L1212-L1257`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1212-L1257) [`browser_use/agent/loop.py#L1393-L1443`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1393-L1443)。
-
-3. **进程隔离的 REPL 与浏览器传输层（`browser_use/repl/session.py`、`browser_use/repl/worker.py`、`browser_use/browser/browser.py`）**
-   - **父子进程 REPL**：`session.py` 启动独立子进程运行 `worker.py`，通过 `127.0.0.1` 临时端口与随机 Token 鉴权通信。环境变量经 `worker_env()` 白名单过滤，凭证类变量不会进入子进程环境（并非隔离，子进程仍可读取父进程环境） [`browser_use/repl/session.py#L78-L88`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L78-L88)；一旦某个 cell 超时卡死，`_kill_tree()` 直接强杀整个进程树并无缝重启 REPL，而浏览器状态与磁盘文件不受影响 [`browser_use/repl/session.py#L222-L238`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L222-L238)。
-   - **浏览器与 CDP 驱动**：`Browser` 统一抽象云端隐身浏览器（`Browser()`）、本地全新 Chromium（`Browser('chromium')`）以及接管用户已打开的 Chrome（`Browser('chrome')`），底层借助 `browser-harness` 守护进程与原生 CDP 通信 [`browser_use/browser/browser.py#L1-L10`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L1-L10) [`browser_use/browser/browser.py#L220-L233`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L220-L233)。
-   - **Ultrafast 模式与无痕交互高亮**：在 `mode='ultrafast'` 下，`ax.py` 注入 `bu` 辅助对象（`bu.state()`、`bu.click()`、`bu.type()`），结合 `PROBE_JS` 与 `VISIBLE_JS` 过滤掉 `opacity: 0` 等不可见文本 [`browser_use/ax.py#L93-L170`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/ax.py#L93-L170) [`browser_use/ax.py#L174-L195`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/ax.py#L174-L195)；`Highlighter` 则利用 Chrome DevTools `Overlay.highlightRect` 在页面 DOM 之外绘制橙色交互框，并在截图前通过 `hidden()` 自动隐藏 [`browser_use/repl/highlight.py#L26-L120`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L26-L120)。
-
-```mermaid
-flowchart TD
-    User["用户代码 (Python 库)"] --> Agent["Agent 门面 (agent/service.py)"]
-    Agent --> Browser["Browser 控制器 (browser/browser.py)"]
-    Agent --> Loop["Pydantic AI 循环 run() (agent/loop.py)"]
-    Loop -->|"python 工具调用"| Session["REPL 父进程 (repl/session.py)"]
-    Session -->|"127.0.0.1 + Token IPC"| Worker["REPL 子进程 (repl/worker.py)"]
-    Worker -->|"ultrafast 模式"| AX["AX 树助手 bu.* (ax.py)"]
-    Worker -->|"动作高亮"| Highlight["DevTools Overlay (repl/highlight.py)"]
-    Worker -->|"browser-harness / cdp()"| Daemon["CDP 守护进程"]
-    Daemon -->|"WSS / WebSocket"| Chrome["云端 Stealth 浏览器 / 本地 Chrome"]
+agent = Agent('Find the number of stars of the following repos: browser-use, playwright, stagehand, react, nextjs')
+result = agent.run_sync()
+print(result.final_result())
 ```
 
-## 3. 源码阅读路线
+*原样摘自：[`examples/simple.py#L10-L14`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/examples/simple.py#L10-L14)（`Agent`）*
 
-### Step 1：包入口与 Agent 门面初始化
+## 2. 核心工作原理
 
-`browser_use/__init__.py` 通过 `_LAZY_IMPORTS` 延迟导出 `Agent`、`Browser`、`Tools` 等核心类，并对 0.x 移除的符号给出迁移报错提示。`Agent` 类在 `browser_use/agent/service.py` 中负责接收任务、LLM、浏览器实例、敏感数据与预算配置。
+```mermaid
+flowchart LR
+    U["用户任务与配置"] --> A["主控循环 (Agent)"]
+    A -->|"生成 Python 代码单元"| R["独立持久 REPL 子进程"]
+    R -->|"调用封装助手或原始 CDP"| B["浏览器 (云端隐身 / 本地 Chrome)"]
+    B -->|"页面状态、文本、截图"| R
+    R -->|"脱敏与截断后的执行输出"| A
+    A -->|"达到完成条件或预算上限"| F["交付最终结果 (可选后置裁判校验)"]
+```
 
-**源码定位**：[`browser_use/__init__.py#L30-L43`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/__init__.py#L30-L43)（`_LAZY_IMPORTS`）；[`browser_use/agent/service.py#L221-L250`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/service.py#L221-L250)（`Agent`）
+### 核心工作机制
+1. **模型写代码而非选动作**：收到任务后，大模型不再受限于固定的“点击/输入”工具列表，而是直接编写一段 Python 代码（cell），在一个**持久化的 Python 会话**中执行，变量与工作区文件在多步之间保持存活。
+2. **直连底层浏览器协议**：REPL 子进程内预装了 `browser-harness` 浏览器辅助函数与原始 Chrome DevTools Protocol（CDP）接口；若显式启用 `ultrafast` 模式（或使用特定的快速网关模型别名），还会注入轻量级无障碍树助手以加速页面读取与交互。
+3. **跨重启与预算兜底**：单步代码执行超时会触发子进程树强杀与重启，但浏览器实例和磁盘上的检查点文件不会丢失；当整体步数或时间接近上限时，循环会切换为“仅交付轮次”，要求模型汇总已有证据直接收尾。
+4. **敏感信息脱敏与可视化隔离**：用户传入的敏感凭据仅在输入表单时按需填写，在输出文本、日志及历史记录中会被自动替换为占位符；操作元素的高亮框通过浏览器 DevTools 覆盖层绘制在 DOM 之外，网页脚本和模型截图均不可见。
 
-### Step 2：Pydantic AI 循环与预算控制
+## 3. 真本事与适用边界
 
-`loop.py` 中的 `run()` 函数以 `asyncio.timeout` 和 `UsageLimits` 包裹 Pydantic AI 的 `agent.run()`；模型通过 `python` 工具向持久化 REPL 发送代码单元，并在接近时间或步数预算时触发 `DELIVER_NOW` 强制进入交付轮次。
+### 真本事
 
-**源码定位**：[`browser_use/agent/loop.py#L1549-L1614`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1549-L1614)（`run`）；[`browser_use/agent/loop.py#L187-L221`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L187-L221)（`python`）
+- 持久 REPL 子进程与可强杀恢复机制：模型在单次响应中即可通过 Python 编写多步交互与数据提取逻辑，无需每步往返 LLM；子进程超时后可连根强杀整个进程树并自动重启，同时保留浏览器会话与工作区检查点文件，单步卡死不会导致整个任务崩溃。
+  *源码依据：[`browser_use/agent/loop.py#L187-L221`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L187-L221)（`async def python`）；[`browser_use/repl/session.py#L470-L501`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L470-L501)（`async def call`）；[`browser_use/repl/session.py#L222-L238`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L222-L238)（`def _kill_tree`） · → 源码 Step 3 · → 亮点 3*
+- 页面完全无感知的动作高亮：借助 Chrome DevTools `Overlay.highlightRect` 与 `Page.createIsolatedWorld` 在页面 DOM 之外绘制橙色操作框，并在截图前自动临时隐藏，既方便人工实时旁观，又避免被网页脚本侦测或污染模型视觉输入。
+  *源码依据：[`browser_use/repl/highlight.py#L26-L120`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L26-L120)（`class Highlighter`） · → 亮点 2*
+- 完善的工业级长程运行控制：内置超时前强制预留交付轮次（`delivery_at`）、分模型后端的服务端\/客户端上下文压缩（`Compaction`）以及延迟批量截图裁剪（`PRUNE_IMAGES_AT`），有效防止长任务上下文溢出并保护 Prompt Cache 命中率。
+  *源码依据：[`browser_use/agent/loop.py#L1004-L1069`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1004-L1069)（`class Compaction`）；[`browser_use/agent/loop.py#L88-L93`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L88-L93)（`PRUNE_IMAGES_AT`）；[`browser_use/agent/loop.py#L169-L176`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L169-L176)（`def delivery_at`） · → 源码 Step 5 · → 亮点 1*
+- 精细的多形态凭据脱敏：`secret_forms()` 会预先计算敏感字符串的 JSON 转义、HTML 转义、大小写、Base64（含偏移切片）、Hex 及 URL 编码等变体，在日志、工具返回及最终结果中自动替换为 `<secret:name>` 占位符。
+  *源码依据：[`browser_use/repl/session.py#L158-L205`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L158-L205)（`def secret_forms`）*
 
-### Step 3：父子进程隔离的持久化 REPL
+### 局限与不适用边界
 
-`session.py` 使用白名单过滤环境变量后拉起独立子进程 `worker.py`，通过本机回环端口和随机 Token 通信；`worker.py` 在单一命名空间内预导入 `browser-harness` 辅助函数与原生 `cdp()`，并用 `CellStats` 统计耗时、导航、下载与验证码事件。
+- 安全隔离与脱敏机制并非真正沙箱：模型生成的 Python 代码以当前用户权限运行，仍可读取本地文件或父进程环境变量；`sensitive_data` 脱敏无法阻止页面截图或 `js()` 回显已输入的值；`DomainRules` 也仅拦截浏览器主文档导航，不限制页面子资源请求或 REPL 内 Python 自身的网络访问。
+  *源码依据：[`browser_use/repl/session.py#L6-L13`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L6-L13)（`sensitive_data`）；[`browser_use/repl/session.py#L186-L189`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L186-L189)（`def redact`）；[`browser_use/domains.py#L16-L20`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/domains.py#L16-L20)（`Guard`）*
+- `Agent()` 与 `Browser()` 默认连接 Browser Use Cloud 云端浏览器及网关模型（`bu-4.0`），依赖 `BROWSER_USE_API_KEY` 计费运行；若需访问内网或 `localhost` 服务，或希望离线免费运行，必须显式传入本地 `Browser('chromium')` \/ `Browser('chrome')` 与自有 `llm`。
+  *源码依据：[`browser_use/browser/browser.py#L588-L610`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L588-L610)（`def __init__`）；[`browser_use/browser/browser.py#L679-L686`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L679-L686)（`self.use_cloud`）；[`browser_use/agent/service.py#L373-L378`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/service.py#L373-L378)（`LOCAL_TARGET`）*
+- 并发与会话共享存在明确限制：源码强制一个 `Browser` 实例同一时间只能服务一个运行中的 `Agent`；在 `ultrafast` 模式下，多个 Agent 也不应共享同一个 `browser-harness` 守护进程，否则会互相抢占消费全局 CDP 事件缓冲区。
+  *源码依据：[`browser_use/ax.py#L5-L10`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/ax.py#L5-L10)（`BU_NAME`）；[`browser_use/agent/service.py#L462-L468`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/service.py#L462-L468)（`Browser`）*
+- 由于 1\.0 版本让大模型直接编写并执行 Python 代码，任务成功率对模型的代码生成与纠错能力较为敏感，面对复杂异步 DOM 或动态页面时，较弱的模型更容易写出报错或死循环的 cell。
+  *依据：经验判断*
 
-**源码定位**：[`browser_use/repl/session.py#L78-L88`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L78-L88)（`worker_env`）；[`browser_use/repl/worker.py#L123-L187`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/worker.py#L123-L187)（`CellStats`）
+## 4. 同类项目怎么选
 
-### Step 4：Ultrafast 无障碍树与可见性探测
+在 AI 浏览器自动化与 Agent 基础设施领域，选型主要取决于**执行范式（代码生成 vs 预设动作）**以及**环境形态（云端隐身托管 vs 本地自建）**：
 
-当启用 `mode='ultrafast'` 时，`ax.py` 向 REPL 注入 `bu` 对象，利用 `PROBE_JS` 监测 DOM 变更与同源 iframe 状态，并通过 `VISIBLE_JS`（`checkVisibility({checkOpacity: true})`）过滤隐藏元素，结合 `backendNodeId` 实现快速定位与交互。
+| 维度 | `browser-use/browser-use` (1.0) | `microsoft/playwright` / `puppeteer/puppeteer` | 传统固定动作型浏览器 Agent（含 0.x 版 `browser-use`） |
+| :--- | :--- | :--- | :--- |
+| **核心定位** | 面向 AI Agent 的隐身浏览器基础设施与 REPL+CDP 执行引擎 | 通用浏览器自动化测试与控制底层库（非 Agent 框架） | 基于大模型结构化输出枚举动作（点击/输入/滚动）的 Agent |
+| **驱动与协议** | 模型直接编写 Python 调用 `browser-harness` 与原始 CDP | 开发者手写确定性 JS/Python 脚本调用框架 API | 框架将 DOM 序列化为状态树，模型每步选一个预设工具调用 |
+| **多步执行效率** | 高：单次模型响应可在持久 REPL 中连续执行多行逻辑与条件判断 | 极高（无 LLM 往返延迟），但无法自主应对未知页面变化 | 较低：通常每 1 个或少数几个固定动作就需要一次 LLM 推理往返 |
+| **反爬与部署** | 默认对接云端隐身浏览器（按需付费），也支持本地 Chrome/Chromium | 纯本地/自建集群驱动，反检测与代理需自行集成 | 依赖底层驱动（如 Playwright），本地运行易触发风控 |
+| **控制粒度与稳定性** | 模型具备完整 Python 与原始 CDP 能力，但对模型代码能力要求较高 | 完全确定性、类型安全，适合回归测试与固定爬虫 | 受限于框架封装的动作集，复杂交互容易受限于选择器/DOM 解析 |
 
-**源码定位**：[`browser_use/ax.py#L93-L170`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/ax.py#L93-L170)（`AX_PROMPT`）；[`browser_use/ax.py#L174-L216`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/ax.py#L174-L216)（`VISIBLE_JS`）
+### 选型建议
+- **需要处理复杂动态网页、绕过强风控或快速构建通用 Web Agent**：优先选用 `browser-use/browser-use`（结合其云端浏览器或本地 `Browser('chromium')`），利用持久 REPL 让模型一次性编排多步提取与交互逻辑。
+- **目标网站结构固定、追求零 LLM 延迟与 100% 确定性**：直接使用 `microsoft/playwright` 或 `puppeteer/puppeteer` 编写传统自动化脚本更为稳妥且成本极低。
+- **已有基于 `browser-use` 0.x 的重度定制**：1.0 版本已移除大量 0.x 专属参数（如 `planner_llm`、`use_vision` 细节调优等），升级前需评估工作流向 Python REPL 模式的迁移成本。
 
-### Step 5：浏览器生命周期管理与 MCP 服务暴露
+## 5. 项目健康度
 
-`browser.py` 统一封装云端隐身浏览器、本地 Chromium 与现有 Chrome 的连接及下载回收逻辑；`cli_mcp.py` 则用 `_REAPER` 子进程在服务退出时停止其启动的云端浏览器，并将同一套 `browser-harness` 执行环境暴露为标准的 MCP Server 工具（`browser_exec`、`browser_screenshot` 等）。
+- **工程规范与质量保障**：仓库配备完整的 `pyproject.toml`（要求 Python `>=3.11`）、`ruff` 静态检查配置（启用了 `ASYNC`、`FAST`、`PLE` 等规则）、`codespell` 拼写检查以及 `.pre-commit-config.yaml` 和 `.github/workflows/` 下的 CI 测试与发布流水线。
+- **测试覆盖**：`tests/ci/` 目录下包含针对 Agent 循环、CLI、域名守卫、高亮绘制、验证码、上下文压缩及裁判机制的专项测试。
+- **版本演进清晰**：1.0.12 为架构大改版后的活跃迭代版本，源码中保留了对 0.x 废弃 API 的显式报错提示与 `MIGRATING.md` 迁移指南，降低了旧用户的排查成本。
 
-**源码定位**：[`browser_use/browser/browser.py#L220-L233`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L220-L233)（`is_cloud_cdp`）；[`browser_use/mcp/cli_mcp.py#L90-L107`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/mcp/cli_mcp.py#L90-L107)（`MCP_GUIDE`）
+---
 
-## 4. 3 个值得借鉴的工程亮点
+> **以下为源码深度解读部分**：基于本次实际精读 **10 个仓库文件（共 3022 行内容）** 生成，所有源码定位均锁定于 commit `68dd14f`。
 
-### 亮点 1：基于 Chrome DevTools Overlay 的无痕交互高亮
+## 6. 源码级架构与模块映射
 
-传统的 DOM 注入高亮会触发页面 MutationObserver 甚至被反爬脚本或模型截图捕获。`Highlighter` 通过 CDP `Overlay.highlightRect` 配合 `DOM.getContentQuads` 在浏览器合成层绘制橙色高亮框，并在独立线程异步触发与过期清理；同时提供 `hidden()` 上下文管理器，在截图前自动隐藏高亮框，确保页面脚本、无障碍树以及模型/裁判截图均完全无感。
+`browser-use` 1.0 摒弃了 0.x 版本的重型 DOM 序列化与单步动作枚举引擎，重构为**“Pydantic AI 循环 + 独立持久 Python REPL 子进程 + 原始 CDP 守护进程（`browser-harness`）”**三层架构：
 
-**源码定位**：[`browser_use/repl/highlight.py#L26-L120`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L26-L120)（`Highlighter`）
+```mermaid
+flowchart TB
+    subgraph Parent["主进程 (Agent 与 Pydantic AI 循环)"]
+        A["Agent (service.py)"] --> B["build_agent / run (loop.py)"]
+        B --> C["Compaction / 预算与交付守卫"]
+        B --> D["python 工具函数"]
+    end
 
-### 亮点 2：保护 Prompt Cache 的批量截图裁剪策略
+    subgraph IPC["环回 TCP + Token 鉴权"]
+        D <-->|"JSON 行协议 (session.py)"| E["Repl 子进程管理器"]
+    end
 
-如果每新增一张截图就删除旧截图，会导致历史消息前缀频繁变化，从而使 LLM 服务商的 Prompt Cache 全部失效。`_prune_images()` 采用阈值批处理策略：仅当携带截图的 `ToolReturnPart` 超过 `PRUNE_IMAGES_AT`（20）个时，才一次性将较早的截图替换为占位文本并仅保留最新 `KEEP_IMAGE_RESULTS`（2）个 `ToolReturnPart` 中的截图，在控制上下文上限的同时最大化缓存命中率。
+    subgraph Worker["独立子进程 (worker.py)"]
+        E <--> F["持久 Python 命名空间"]
+        F --> G["ax.py (ultrafast bu 助手)"]
+        F --> H["Highlighter (DevTools Overlay)"]
+        F --> I["browser-harness 辅助函数与 cdp()"]
+    end
 
-**源码定位**：[`browser_use/agent/loop.py#L1291-L1316`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1291-L1316)（`_prune_images`）
+    I <-->|"WebSocket / CDP"| J["本地或云端 Chrome"]
+```
 
-### 亮点 3：可强杀重建的子进程 REPL 与多编码敏感词脱敏
+### 核心模块映射
+- **编排与入口层 (`browser_use/agent/service.py`)**：`Agent` 类负责配置校验、0.x 废弃参数拦截（`REMOVED` / `IGNORED`）、凭据预检（`preflight`）、生命周期管理与后置裁判（`_judge`）。
+- **执行循环与上下文管理 (`browser_use/agent/loop.py`)**：基于 `pydantic_ai.Agent` 构建循环，定义 `python` 串行工具、交付校验（`check_split_delivery`）、预算控制（`Session.delivery_at`）及服务端/客户端上下文压缩（`LazyCompaction` / `Compaction`）。
+- **沙箱化（可强杀）REPL 通道 (`browser_use/repl/session.py` & `worker.py`)**：`Repl` 以独立进程组（或 Windows Job Object）启动 `worker.py`，通过 `127.0.0.1` 随机端口与随机 token 握手通信，提供 `sensitive_data` 表单级脱敏（`secret_forms` / `redact_forms`）与超时强杀重启能力。
+- **浏览器连接与域名守卫 (`browser_use/browser/browser.py` & `domains.py`)**：`Browser` 统一封装云端浏览器（默认）、本地独立 Chromium（`Browser('chromium')`）以及附着用户已打开的 Chrome（`Browser('chrome')`）三种模式；`DomainRules` 负责在辅助函数、CDP 主文档请求及 cell 结束清扫三个层面执行域名限制。
+- **轻量交互与视觉增强 (`browser_use/ax.py` & `repl/highlight.py`)**：`ultrafast` 模式下注入 `bu` 无障碍树助手（`AX_PROMPT`）；`Highlighter` 通过 CDP `Overlay.highlightRect` 与隔离世界（`Page.createIsolatedWorld`）实现页面无感知的动作高亮。
+- **MCP 服务接口 (`browser_use/mcp/cli_mcp.py`)**：通过 `browser-use --mcp` 将同一套 Python 执行能力包装为 `browser_exec` 工具，供外部 AI 客户端调用，并在 50 秒（`CALL_SECONDS`）时主动返回运行中状态以防止客户端超时断开。
 
-REPL 运行在独立子进程中，若模型生成的 Python 代码死循环或阻塞，父进程可通过 `_kill_tree()` 直接终止整个进程树并无缝重启 REPL，而浏览器和磁盘文件得以保留。同时 `secret_forms()` 会预先计算敏感数据的原文、JSON/HTML 转义、大小写、反转、Base64（含字节偏移子串）、Hex 与 URL 编码等变体，在输出、异常和检查点落盘前统一替换为 `<secret:name>`。
+## 7. 源码阅读路线
 
-**源码定位**：[`browser_use/repl/session.py#L158-L205`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L158-L205)（`secret_forms`）；[`browser_use/repl/session.py#L222-L238`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L222-L238)（`_kill_tree`）
+### Step 1：Agent 初始化与运行前预检流程
 
-## 5. 选型边界与同类对比
+`Agent.__init__` 负责参数校验（拦截 0.x 废弃选项）、解析模型与 `mode`（仅 `bu-fast`/`bu-ultrafast` 默认或显式指定时启用 `ultrafast`）。`Agent.run()` 在加锁防并发后进入 `_run()`：依次完成凭据/模型预检（`preflight`，避免无效启动计费云浏览器）、初始化工作区目录、调用 `browser.start()` 拉起浏览器守护进程，并创建 `Repl` 与 `Session` 后交由 `loop.run()` 执行。
 
-在 AI 浏览器自动化与 Agent 基础设施领域，`browser-use/browser-use`（1.0 架构）与其他主流方案存在清晰的定位与技术路线差异：
+**源码定位**：[`browser_use/agent/service.py#L244-L330`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/service.py#L244-L330)（`def __init__`）；[`browser_use/agent/service.py#L452-L584`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/service.py#L452-L584)（`async def run`）
 
-| 维度 | `browser-use/browser-use` (1.0) | `microsoft/playwright` | `browserbase/stagehand` | `skyvern-ai/skyvern` |
-| :--- | :--- | :--- | :--- | :--- |
-| **核心抽象** | 模型编写 Python 代码 + 持久化 REPL + 原生 CDP | 确定性脚本 API（Locator / Page） | 自然语言动作原语（`act` / `extract` / `observe`）结合 Playwright | 视觉 + DOM 混合工作流编排与任务状态机 |
-| **执行粒度** | 单个 cell 可组合多步逻辑、循环、条件判断与数据抽取 | 开发者手写确定性代码 | 单步或缓存式混合动作 | 多步骤视觉识别与表单/流程自动化 |
-| **反检测与底层协议** | 直接基于原生 CDP 与 `browser-harness`，默认对接云端隐身浏览器 | 需自行配置 stealth 插件或魔改浏览器内核 | 依托 Browserbase 云端浏览器或本地 Playwright | 基于 Playwright 与视觉定位 |
-| **适用场景** | 复杂多步网页探索、动态数据抓取、需要代码级灵活性与高隐身性的 Agent 任务 | 已知固定页面结构的 E2E 测试与确定性爬虫 | TypeScript/Python 应用中需要局部 AI 动作增强的混合自动化 | 偏向企业流程 RPA、跨站点表单填写与视觉驱动工作流 |
+### Step 2：Pydantic AI 主循环组装与预算兜底
 
-### 选型边界建议
-- **选择 `browser-use/browser-use`**：当任务路径不固定、需要模型在运行时通过 Python 灵活处理循环分页/数据清洗/条件分支，或需要开箱即用的云端防封锁浏览器与 MCP（`browser-use --mcp`）集成时。
-- **选择 `microsoft/playwright`**：当目标站点结构稳定、追求零 LLM 推理延迟与 100% 确定性回放（如 CI/CD 中的 E2E 回归测试）时。
-- **选择 `browserbase/stagehand` 或 `skyvern-ai/skyvern`**：当团队技术栈以 TypeScript 为主且偏好原语化 SDK（Stagehand），或更看重开箱即用的视觉工作流平台（Skyvern）时。
+`build_agent()` 基于 `pydantic_ai.Agent` 组装核心推理循环，按模型后端类型（OpenAI Responses、ChatCompletions 或 Anthropic/Google）分别配置推理强度、重试次数与压缩能力（`LazyCompaction` 或 `Compaction`），并注册串行执行的 `python` 工具。`loop.run()` 则套上 `asyncio.timeout` 运行总预算，在超时或步数耗尽时兜底读取 `partial.json` 或最后文本并统一脱敏返回 `AgentHistoryList`。
 
-## 6. 项目健康度
+**源码定位**：[`browser_use/agent/loop.py#L1372-L1475`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1372-L1475)（`def build_agent`）；[`browser_use/agent/loop.py#L1549-L1614`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1549-L1614)（`async def run`）
 
-- **代码规模与测试覆盖**：核心实现集中在 `browser_use/` 下的 47 个 Python 文件中（全仓共 77 个），代码模块化程度高（`agent/`、`repl/`、`browser/`、`mcp/`、`telemetry/` 职责清晰）；仓库包含完整的 `tests/ci/` 测试套件及 `bin/lint.sh`、`bin/test.sh` 等工程化脚本。
-- **文档与迁移支持**：针对从 0.x 到 1.0 的破坏性架构升级，项目不仅提供了 `MIGRATING.md`，还在 `__init__.py`、`agent/service.py` 与 `browser/browser.py` 中内置了详尽的废弃参数/方法映射表（`REMOVED`、`REMOVED_METHODS`），在运行时直接给出清晰的 1.0 替代方案提示，显著降低了升级摩擦。
-- **工程健壮性**：对 Windows `SelectorEventLoop` 限制、MCP 客户端 60 秒工具超时（`CALL_SECONDS = 50.0` 分段续接机制）以及进程异常退出时的云端浏览器资源回收（`_REAPER` 守护脚本）均有专门的防御性设计。
+### Step 3：python 工具调度与 REPL IPC 通信
+
+模型调用 `python` 工具时，`loop.py` 会先扣减交付预留时间（`delivery_at`），再通过 `Repl.call()` 加锁发送代码到独立子进程执行。若遇到 `BrowserConnectionLost`，`Repl.call()` 会尝试触发 `reattach()` 重连浏览器守护进程；若定义了域名规则，则在每次 cell 结束后调用 `after_cell()` 清扫违规标签页，最后对输出和错误文本统一执行 `redact()` 脱敏。
+
+**源码定位**：[`browser_use/agent/loop.py#L187-L221`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L187-L221)（`async def python`）；[`browser_use/repl/session.py#L470-L501`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L470-L501)（`async def call`）
+
+### Step 4：持久 REPL Worker 与 Ultrafast 无障碍树模式
+
+`worker.py` 在独立进程中维护持久 Python 命名空间，预导入 `browser-harness` 辅助函数、原始 `cdp()` 及截图、验证码、TOTP 等工具，同时用 `CellStats` 统计页面导航与下载事件。若处于 `ultrafast` 模式，`ax.py` 会向系统提示词追加 `AX_PROMPT` 并注入 `bu` 对象，提供基于 Chrome `backendNodeId` 的无障碍树读取与自动等待交互能力。
+
+**源码定位**：[`browser_use/repl/worker.py#L123-L250`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/worker.py#L123-L250)（`class CellStats`）；[`browser_use/ax.py#L93-L103`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/ax.py#L93-L103)（`AX_PROMPT`）
+
+### Step 5：长程运行的上下文压缩与溢出恢复
+
+对于不支持服务端自动压缩的模型，`Compaction.prepare_model_request()` 会在上下文超过 `max_context_chars` 的 75% 或窗口 65% 时，将早期对话压缩为单条摘要检查点（保留原始 `session.messages` 供统计与后续任务使用）；当发生上下文超限错误（`ModelContextWindowExceededError`）时，`on_model_request_error()` 会触发一次紧急压缩并重试请求。
+
+**源码定位**：[`browser_use/agent/loop.py#L1004-L1069`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L1004-L1069)（`class Compaction`）
+
+### Step 6：Browser 多后端管理与域名规则标准化
+
+`Browser` 统一抽象了云端浏览器（默认）、本地独立 Chromium 及附着用户已打开的 Chrome 三种后端，并在 `start()` 中按需注入 `BU_DOMAINS` 规则与标签页追踪文件。`DomainRules` 结合 WHATWG URL 规范对主机名（含 Punycode、IPv4 变形与路径点段）进行标准化匹配，防止类似 `example.com.evil.com` 或路径穿越绕过限制。
+
+**源码定位**：[`browser_use/browser/browser.py#L733-L755`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L733-L755)（`async def start`）；[`browser_use/browser/browser.py#L588-L686`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/browser/browser.py#L588-L686)（`def __init__`）；[`browser_use/domains.py#L197-L200`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/domains.py#L197-L200)（`class DomainRules`）
+
+## 8. 3 个值得借鉴的工程亮点
+
+### 亮点 1：延迟批量裁剪截图以保护 Prompt Cache 命中率
+
+在多步视觉 Agent 中，若每次收到新截图就删除历史消息里的旧图片，会导致发往 LLM 的消息前缀每步都在变化，从而彻底击穿服务端的 Prompt Cache（源码注释记录在某次基准测试中这导致 27.8M 输入 Token 仅有 1.6M 命中缓存）。`loop.py` 采取延迟批处理策略：允许截图在工具结果中累积，直到超过 `PRUNE_IMAGES_AT`（20 条）时才一次性清理，仅保留最新的 `KEEP_IMAGE_RESULTS`（2 条）图片，在控制请求体积的同时最大化保留长程会话的缓存命中率。
+
+**源码定位**：[`browser_use/agent/loop.py#L88-L93`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/agent/loop.py#L88-L93)（`PRUNE_IMAGES_AT`）
+
+### 亮点 2：基于 DevTools Overlay 与隔离世界的零侵入高亮
+
+传统通过注入 DOM 元素实现的高亮框容易被网页的 `MutationObserver` 侦测，甚至污染页面布局或被带入给模型看的截图中。`Highlighter` 改用 Chrome DevTools 原生渲染覆盖层 `Overlay.highlightRect` 绘制橙色框，在需要读取焦点元素时通过 `Page.createIsolatedWorld` 创建隔离世界执行 JS，确保页面脚本完全无法感知；同时使用递增 `generation` 编号防止异步绘制线程覆盖新动作，并在截图前通过 `hidden()` 上下文管理器临时隐藏高亮框，保证模型与裁判看到的画面干净无遮挡。
+
+**源码定位**：[`browser_use/repl/highlight.py#L26-L120`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L26-L120)（`class Highlighter`）
+
+### 亮点 3：可连根强杀的独立 REPL 进程树与状态持久化分离
+
+模型生成的 Python 代码可能出现死循环或产生失控的子进程。`Repl` 将代码执行隔离在独立子进程中（POSIX 下通过 `start_new_session` 建立独立进程组，Windows 下绑定 Job Object），主进程仅通过环回 TCP 与随机 64 位十六进制 token 鉴权通信。一旦单步超时，`_kill_tree` 会连根强杀整个进程树并重启新的 worker；而浏览器状态、工作区磁盘文件及 `partial.json` 进度检查点均独立于 worker 存活，从而让 Agent 在单个代码单元崩溃或超时后仍可无缝续跑。
+
+**源码定位**：[`browser_use/repl/session.py#L222-L238`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L222-L238)（`def _kill_tree`）；[`browser_use/repl/session.py#L361-L452`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L361-L452)（`async def _start`）；[`browser_use/repl/session.py#L470-L501`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py#L470-L501)（`async def call`）

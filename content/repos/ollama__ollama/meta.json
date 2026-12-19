@@ -1,30 +1,35 @@
 {
-  "oneLiner": "面向本地与云端开源大模型的推理运行时与服务端引擎，基于 Go 编排模型调度、多协议 API 网关与多后端 Runner。",
+  "oneLiner": "用 Go 打造的本地大模型运行时与调度服务，统一托管 llama.cpp 与 MLX 推理后端，提供开箱即用的 CLI、模型管理与兼容 API。",
+  "bestFor": "希望在本地开发机或单台 GPU 服务器上零配置运行、管理并按需切换多种开源大模型的开发者与 AI 应用构建者",
   "primaryLanguage": "Go",
   "domains": [
-    "llm-agent",
     "ai-ml"
   ],
-  "difficulty": "intermediate",
+  "difficulty": "advanced",
   "coreEntrypoints": [
     "main.go",
     "cmd/cmd.go",
+    "server/routes.go",
     "server/sched.go",
     "llm/server.go",
-    "llm/llama_server.go"
+    "llm/llama_server.go",
+    "discover/runner.go"
   ],
   "competitors": [
-    "ggml-org/llama.cpp"
+    "ggml-org/llama.cpp",
+    "vllm-project/vllm",
+    "mudler/LocalAI",
+    "ml-explore/mlx-lm"
   ],
   "lang": "zh-CN",
   "slug": "ollama__ollama",
   "ownerRepo": "ollama/ollama",
   "repoId": 658928958,
   "repoUrl": "https://github.com/ollama/ollama",
-  "commitSha": "f15458bf676886a48e2d8792f8cf6735fae19794",
-  "generatedAt": "2026-12-18",
+  "commitSha": "8a71c43b48a2f3adc89651b62d0ee95060f08cea",
+  "generatedAt": "2026-12-19",
   "model": "google/gemini-4-hydrogen",
-  "promptVersion": "0.7.1",
-  "costUsd": 0.1545,
+  "promptVersion": "1.0.2",
+  "costUsd": 0.3582,
   "hasMermaid": true
 }
