@@ -14,6 +14,10 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
+export const PATCHABLE_SECTION_IDS = ["meta", ...SECTION_IDS] as const;
+
+export type PatchableSectionId = (typeof PATCHABLE_SECTION_IDS)[number];
+
 export const REQUIRED_SECTION_IDS = [
   "positioning",
   "howItWorks",
@@ -172,10 +176,12 @@ export const QuickStartSubmissionSchema = z.object({
 
 export type QuickStartSubmission = z.infer<typeof QuickStartSubmissionSchema>;
 
-export interface QuickStartDraft extends QuickStartSubmission {
+export const QuickStartDraftSchema = QuickStartSubmissionSchema.extend({
   /** Exact source/config lines extracted verbatim from the cloned repository. */
-  extractedCode: string;
-}
+  extractedCode: z.string().min(1),
+});
+
+export type QuickStartDraft = z.infer<typeof QuickStartDraftSchema>;
 
 export const VERDICT_BASES = ["source", "docs", "general"] as const;
 export type VerdictBasis = (typeof VERDICT_BASES)[number];
@@ -204,7 +210,7 @@ export const SubmitReportArgsSchema = z.object({
   howItWorks: MarkdownSectionSchema.optional(),
   verdicts: VerdictsSectionSchema.optional(),
   comparison: MarkdownSectionSchema.optional(),
-  health: MarkdownSectionSchema.optional(),
+  health: MarkdownSectionSchema.nullable().optional(),
   architecture: MarkdownSectionSchema.optional(),
   tour: z.array(TourStepSchema).min(2).max(8).optional(),
   gems: z.array(EngineeringGemSchema).length(3).optional(),
@@ -296,6 +302,39 @@ export const PublishedRepoMetaSchema = RepoMetaSchema.extend({
   });
 
 export type PublishedRepoMeta = z.infer<typeof PublishedRepoMetaSchema>;
+
+export const ReadStatsSchema = z.object({
+  files: z.number().int().nonnegative(),
+  lines: z.number().int().nonnegative(),
+});
+
+export const PublishedReportSectionsSchema = z.object({
+  positioning: MarkdownSectionSchema,
+  quickStart: QuickStartDraftSchema.optional(),
+  howItWorks: MarkdownSectionSchema,
+  verdicts: VerdictsSectionSchema,
+  comparison: MarkdownSectionSchema,
+  health: MarkdownSectionSchema.optional(),
+  architecture: MarkdownSectionSchema,
+  tour: z.array(TourStepSchema).min(2).max(8),
+  gems: z.array(EngineeringGemSchema).length(3),
+});
+
+export type PublishedReportSections = z.infer<typeof PublishedReportSectionsSchema>;
+
+/**
+ * Structured dual-layer report payload persisted at `content/repos/<slug>/report.json`.
+ * Enables zero-LLM re-rendering of `report.md` and targeted single-section `anatomy patch` runs.
+ */
+export const PublishedReportDataSchema = z.object({
+  schemaVersion: z.literal(1),
+  /** SHA-256 hex digest of `report.md` as rendered from `(meta.json, report.json)`. */
+  renderedMarkdownSha256: z.string().regex(/^[0-9a-f]{64}$/),
+  readStats: ReadStatsSchema.optional(),
+  sections: PublishedReportSectionsSchema,
+});
+
+export type PublishedReportData = z.infer<typeof PublishedReportDataSchema>;
 
 export interface MdastLikeNode {
   type: string;
@@ -398,5 +437,7 @@ export function findUnsafeMermaidDirectives(code: string): string[] {
 
   return findings;
 }
+
+export * from "./render.js";
 
 

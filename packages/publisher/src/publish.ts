@@ -1,15 +1,26 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+  computeReadStats,
   isValidOwnerRepo,
   ownerRepoToSlug,
   PublishedRepoMetaSchema,
+  PublishedReportDataSchema,
+  SECTION_IDS,
   type PublishedRepoMeta,
-  type RepoMeta,
+  type PublishedReportData,
+  type ReadRangeLike,
+  type ReadStats,
+  type ReportDraft,
 } from "@repo-anatomy/schema";
 import { createContentPr, type PrCreatorArgs, type PrCreatorResult } from "./git-pr.js";
 import { checkMarkdownSafety, extractMermaidBlocks } from "./safety-check.js";
 import { scanSources, unescapeMarkdown, type SecretFinding } from "./secret-scanner.js";
+
+export function sha256Hex(content: string): string {
+  return createHash("sha256").update(content, "utf8").digest("hex");
+}
 
 export interface RunDraftFile {
   ownerRepo?: string;
@@ -23,8 +34,9 @@ export interface RunDraftFile {
   /** Extra link hosts the analyzer allowed during validation (e.g. the project homepage). */
   allowedHosts?: string[];
   usage?: { totalCostUsd?: number };
-  draft: {
-    meta?: RepoMeta;
+  readRanges?: ReadRangeLike[];
+  readStats?: ReadStats;
+  draft: Partial<ReportDraft> & {
     finalized: boolean;
   };
 }
@@ -51,6 +63,7 @@ export interface PublishResult {
   safetyIssues?: string[];
   publishedDir?: string;
   meta?: PublishedRepoMeta;
+  reportData?: PublishedReportData;
   prUrl?: string;
   branch?: string;
   error?: string;
@@ -65,6 +78,48 @@ function recordedHosts(hosts: unknown): string[] {
     .filter((h): h is string => typeof h === "string")
     .map((h) => h.trim().toLowerCase())
     .filter((h) => HOSTNAME.test(h));
+}
+
+function buildStructuredReportData(
+  runData: RunDraftFile,
+  reportMd: string,
+): { ok: true; data?: PublishedReportData } | { ok: false; error: string } {
+  const hasAnySection = SECTION_IDS.some((id) => runData.draft[id] !== undefined);
+  if (!hasAnySection) {
+    return { ok: true, data: undefined };
+  }
+
+  const computedStats =
+    runData.readStats ??
+    (runData.readRanges && runData.readRanges.length > 0
+      ? computeReadStats(runData.readRanges)
+      : undefined);
+
+  const candidate = {
+    schemaVersion: 1 as const,
+    renderedMarkdownSha256: sha256Hex(reportMd),
+    ...(computedStats && computedStats.files > 0 ? { readStats: computedStats } : {}),
+    sections: {
+      positioning: runData.draft.positioning,
+      ...(runData.draft.quickStart ? { quickStart: runData.draft.quickStart } : {}),
+      howItWorks: runData.draft.howItWorks,
+      verdicts: runData.draft.verdicts,
+      comparison: runData.draft.comparison,
+      ...(runData.draft.health ? { health: runData.draft.health } : {}),
+      architecture: runData.draft.architecture,
+      tour: runData.draft.tour,
+      gems: runData.draft.gems,
+    },
+  };
+
+  const parsed = PublishedReportDataSchema.safeParse(candidate);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: `report.json validation failed: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
+    };
+  }
+  return { ok: true, data: parsed.data };
 }
 
 export function publishRunToContent(options: PublishOptions): PublishResult {
@@ -153,22 +208,32 @@ export function publishRunToContent(options: PublishOptions): PublishResult {
       error: `meta.json validation failed: ${parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ")}`,
     };
   }
+
+  const structuredRes = buildStructuredReportData(runData, reportMd);
+  if (!structuredRes.ok) {
+    return { ok: false, error: structuredRes.error };
+  }
+
   const meta = parsed.data;
+  const reportData = structuredRes.data;
   const metaJson = JSON.stringify(meta, null, 2) + "\n";
+  const reportJson = reportData ? JSON.stringify(reportData, null, 2) + "\n" : undefined;
 
   if (options.createPr) {
     if (!options.repoRoot) {
       return { ok: false, error: "createPr requires repoRoot (the git repository holding content/)" };
     }
+    const files: Record<string, string> = {
+      [`content/repos/${slug}/meta.json`]: metaJson,
+      [`content/repos/${slug}/report.md`]: reportMd,
+      ...(reportJson ? { [`content/repos/${slug}/report.json`]: reportJson } : {}),
+    };
     const pr = createContentPr({
       repoRoot: options.repoRoot,
       remote: options.remote ?? "origin",
       baseBranch: options.baseBranch ?? "main",
       slug,
-      files: {
-        [`content/repos/${slug}/meta.json`]: metaJson,
-        [`content/repos/${slug}/report.md`]: reportMd,
-      },
+      files,
       commitMessage: `content: 添加 ${meta.ownerRepo} 源码导读`,
       title: `content: 添加 ${meta.ownerRepo} 源码导读`,
       body: [
@@ -181,13 +246,16 @@ export function publishRunToContent(options: PublishOptions): PublishResult {
       prCreator: options.prCreator,
       now: options.now,
     });
-    if (!pr.ok) return { ok: false, meta, branch: pr.branch, error: pr.error };
-    return { ok: true, meta, branch: pr.branch, prUrl: pr.prUrl };
+    if (!pr.ok) return { ok: false, meta, reportData, branch: pr.branch, error: pr.error };
+    return { ok: true, meta, reportData, branch: pr.branch, prUrl: pr.prUrl };
   }
 
   const publishedDir = join(resolve(options.contentRoot), "repos", slug);
   mkdirSync(publishedDir, { recursive: true });
   writeFileSync(join(publishedDir, "meta.json"), metaJson);
   writeFileSync(join(publishedDir, "report.md"), reportMd);
-  return { ok: true, publishedDir, meta };
+  if (reportJson) {
+    writeFileSync(join(publishedDir, "report.json"), reportJson);
+  }
+  return { ok: true, publishedDir, meta, reportData };
 }

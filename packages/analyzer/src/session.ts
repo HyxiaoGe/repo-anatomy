@@ -12,13 +12,14 @@ import {
   type ExtensionFactory,
   type InlineExtension,
 } from "@earendil-works/pi-coding-agent";
-import { DOMAIN_TAGS } from "@repo-anatomy/schema";
+import { DOMAIN_TAGS, type PatchableSectionId, type ReportDraft } from "@repo-anatomy/schema";
 import type { AnalyzerConfig } from "./config.js";
 import {
   ALLOWED_TOOL_NAMES,
   createAnatomyTools,
   recordValidationFailure,
   type AllowedToolName,
+  type ReadRangeRecord,
   type ToolSuiteState,
 } from "./tools/index.js";
 import type { ValidationOptions } from "./validator.js";
@@ -32,6 +33,12 @@ export interface HardenedSessionOptions {
   systemPrompt?: string;
   extraExtensionFactories?: InlineExtension[];
   validationConfig?: Omit<ValidationOptions, "repoRoot" | "readRanges">;
+  /** Pre-populated draft for `anatomy patch` single-section updates (`finalized` is always reset to `false`). */
+  initialDraft?: ReportDraft;
+  /** Pre-verified read ranges from existing report citations for `anatomy patch`. */
+  initialReadRanges?: ReadRangeRecord[];
+  /** Restrict `submit_report` to only modify these sections (`anatomy patch --sections ...`). */
+  allowedSections?: readonly PatchableSectionId[];
 }
 
 export interface HardenedSessionHandle {
@@ -175,8 +182,9 @@ export function createGuardrailExtension(
             {
               type: "custom_message",
               customType: "anatomy-nudge",
-              content:
-                "你尚未调用 submit_report 完成提交。请立即基于已读取的源码调用 submit_report 提交完整报告并设置 finalize: true。",
+              content: state.allowedSections
+                ? `你尚未完成局部更新定稿。请立即调用 submit_report 提交目标板块 [${[...state.allowedSections].join(", ")}] 并设置 finalize: true。`
+                : "你尚未调用 submit_report 完成提交。请立即基于已读取的源码调用 submit_report 提交完整报告并设置 finalize: true。",
               display: false,
             },
           ],
@@ -236,8 +244,10 @@ export async function createHardenedSession(
   }
 
   const state: ToolSuiteState = {
-    readRanges: [],
-    draft: { finalized: false },
+    readRanges: options.initialReadRanges ? [...options.initialReadRanges] : [],
+    draft: options.initialDraft
+      ? { ...structuredClone(options.initialDraft), finalized: false }
+      : { finalized: false },
     searchCalls: 0,
     maxSearchCalls: config.maxSearchCalls,
     readCalls: 0,
@@ -257,6 +267,12 @@ export async function createHardenedSession(
       totalCostUsd: 0,
       costExceeded: false,
     },
+    ...(options.allowedSections && options.allowedSections.length > 0
+      ? {
+          allowedSections: new Set(options.allowedSections),
+          patchedSections: new Set<PatchableSectionId>(),
+        }
+      : {}),
   };
 
   const sessionBox: { current?: AgentSession } = {};
